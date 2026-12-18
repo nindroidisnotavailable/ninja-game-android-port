@@ -9,7 +9,21 @@ export function drawNinja(ctx, ninja, weapons) {
   const footY = ninja.y + ninja.h;
   const hipY = ninja.y + 34;
   const shoulderY = ninja.y + 18;
-
+  
+  if (DEV.enabled && DEV.showHitboxes) {
+    ctx.save();
+    ctx.strokeStyle = '#22d3ee';
+    ctx.lineWidth = 1.5;
+    for (const ent of gameState.entities) {
+      if (!ent.alive) continue;
+      ctx.strokeRect(ent.x, ent.y, ent.w, ent.h);
+    }
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+    for (const p of PLATFORMS) {
+      ctx.strokeRect(p.x, p.y, p.w, p.h);
+    }
+    ctx.restore();
+  }
   // Scarf trail
   ctx.save();
   ctx.strokeStyle = ninja.color;

@@ -5,6 +5,7 @@ import {
   SPAWN_POINTS,
   aabbOverlap,
 } from './world.js';
+import { DEV } from './devConfig.js';
 import { SoundFX } from './audio.js';
 import { renderScene } from './renderer.js';
 
@@ -81,10 +82,11 @@ app.innerHTML = `
 
     <div id="hudLayer" class="pointer-events-none fixed inset-0 z-20 hidden flex-col justify-between p-4 sm:p-6">
       <div class="flex items-start justify-between gap-4">
-        <div class="tactical-panel rounded-xl px-4 py-2.5 flex items-center gap-5"> <button id="btnToggleTouch" type="button" class="pointer-events-auto tactical-panel rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wider text-sky-300 hover:border-sky-400 cursor-pointer">
-        Touch HUD
-      </button>
-          <div> 
+        <div class="tactical-panel rounded-xl px-4 py-2.5 flex items-center gap-5">
+          <button id="btnToggleTouch" type="button" class="pointer-events-auto tactical-panel rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wider text-sky-300 hover:border-sky-400 cursor-pointer">
+            Touch HUD
+          </button>
+          <div>
             <div class="text-[10px] uppercase tracking-widest text-slate-400">Kills</div>
             <div id="hudKills" class="text-2xl font-bold text-sky-400 leading-none">0</div>
           </div>
@@ -257,20 +259,20 @@ app.innerHTML = `
           </div>
         </div>
         <div class="mb-6">
-        <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Bot Difficulty</label>
-        <div class="grid grid-cols-3 gap-2.5" id="difficultyPicker">
-          <button type="button" data-diff="easy" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-emerald-400 transition cursor-pointer">
-            Easy
-          </button>
-          <button type="button" data-diff="medium" class="diff-btn py-2 px-3 rounded-lg bg-sky-500/20 border border-sky-400 text-white font-bold text-xs uppercase tracking-wider ring-2 ring-sky-400/50 transition cursor-pointer">
-            Medium
-          </button>
-          <button type="button" data-diff="hard" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-rose-400 transition cursor-pointer">
-            Hard
-          </button>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Bot Difficulty</label>
+          <div class="grid grid-cols-3 gap-2.5" id="difficultyPicker">
+            <button type="button" data-diff="easy" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-emerald-400 transition cursor-pointer">
+              Easy
+            </button>
+            <button type="button" data-diff="medium" class="diff-btn py-2 px-3 rounded-lg bg-sky-500/20 border border-sky-400 text-white font-bold text-xs uppercase tracking-wider ring-2 ring-sky-400/50 transition cursor-pointer">
+              Medium
+            </button>
+            <button type="button" data-diff="hard" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-rose-400 transition cursor-pointer">
+              Hard
+            </button>
+          </div>
         </div>
-      </div>
-        <button id="deployBtn" refreshTouchVisibility(); type="button" class="btn-cyber w-full py-3.5 rounded-xl text-white font-bold text-lg tracking-wider uppercase cursor-pointer">
+        <button id="deployBtn" type="button" class="btn-cyber w-full py-3.5 rounded-xl text-white font-bold text-lg tracking-wider uppercase cursor-pointer">
           Deploy Into Arena
         </button>
       </div>
@@ -344,7 +346,7 @@ resizeCanvas();
 
 const gameState = {
   started: false,
-  difficulty: 'medium', // 'easy' | 'medium' | 'hard'
+  difficulty: 'medium',
   playerName: 'ShadowBlade',
   playerColor: '#38bdf8',
   kills: 0,
@@ -368,6 +370,10 @@ const gameState = {
   ragdolls: [],
   floatingTexts: [],
 };
+
+function botsEnabled() {
+  return !(DEV?.enabled && DEV?.bots === false);
+}
 
 function spawnParticle(x, y, vx, vy, color, life = 0.35, size = 4) {
   gameState.particles.push({ x, y, vx, vy, color, life, maxLife: life, size });
@@ -653,6 +659,7 @@ class Ninja {
 
   takeDamage(amount, attackerId) {
     if (!this.alive || this.invulnTimer > 0) return;
+    if (this.isPlayer && DEV?.enabled && DEV?.invincible) return;
     this.hp -= amount;
     if (this.isPlayer) {
       gameState.camera.shake = Math.max(gameState.camera.shake, 7);
@@ -814,25 +821,24 @@ class Ninja {
     this.applyMovementAndPhysics(dt, moveX, jumpPressed, jetPressed);
 
     const hpPct = Math.max(0, (this.hp / this.maxHp) * 100);
-    document.getElementById('hudHpBar').style.width = `${hpPct}%`;
-    document.getElementById('hudHpText').textContent = `${Math.ceil(
-      this.hp
-    )} / ${this.maxHp}`;
+    const hpBar = document.getElementById('hudHpBar');
+    const hpText = document.getElementById('hudHpText');
+    if (hpBar) hpBar.style.width = `${hpPct}%`;
+    if (hpText) hpText.textContent = `${Math.ceil(this.hp)} / ${this.maxHp}`;
 
     const fuelPct = Math.max(0, (this.fuel / this.maxFuel) * 100);
-    document.getElementById('hudFuelBar').style.width = `${fuelPct}%`;
-    document.getElementById('hudFuelText').textContent = `${Math.round(
-      fuelPct
-    )}%`;
+    const fuelBar = document.getElementById('hudFuelBar');
+    const fuelText = document.getElementById('hudFuelText');
+    if (fuelBar) fuelBar.style.width = `${fuelPct}%`;
+    if (fuelText) fuelText.textContent = `${Math.round(fuelPct)}%`;
 
     const reloadEl = document.getElementById('reloadIndicator');
-    if (this.reloadTimer > 0) reloadEl.classList.remove('hidden');
-    else reloadEl.classList.add('hidden');
+    if (reloadEl) reloadEl.classList.toggle('hidden', this.reloadTimer <= 0);
 
     const overlay = document.getElementById('damageOverlay');
-    if (this.hp < 35 && this.alive)
-      overlay.classList.add('low-health-vignette');
-    else overlay.classList.remove('low-health-vignette');
+    if (overlay) {
+      overlay.classList.toggle('low-health-vignette', this.hp < 35 && this.alive);
+    }
   }
 
   applyMovementAndPhysics(dt, moveX, jumpPressed, jetPressed) {
@@ -1091,14 +1097,14 @@ function updateCombatAndWorld(dt) {
           ent.hp = Math.min(ent.maxHp, ent.hp + 45);
           pk.active = false;
           pk.respawnTimer = 12;
-          if (ent.isPlayer) sfx.playPickup();
+          if (ent.isPlayer && typeof sfx.playPickup === 'function') sfx.playPickup();
           addFloatingText(ent.x + ent.w / 2, ent.y - 12, '+45 HP', '#34d399');
         } else if (pk.type === 'fuel' && ent.fuel < ent.maxFuel) {
           ent.fuel = ent.maxFuel;
           ent.grenades = Math.min(3, ent.grenades + 1);
           pk.active = false;
           pk.respawnTimer = 10;
-          if (ent.isPlayer) {
+          if (ent.isPlayer && typeof sfx.playPickup === 'function') {
             sfx.playPickup();
             updateWeaponHUD();
           }
@@ -1308,9 +1314,12 @@ function updateWeaponHUD() {
 }
 
 function updateScoreHUD() {
-  document.getElementById('hudKills').textContent = String(gameState.kills);
-  document.getElementById('hudDeaths').textContent = String(gameState.deaths);
-  document.getElementById('hudStreak').textContent = String(gameState.streak);
+  const killsEl = document.getElementById('hudKills');
+  const deathsEl = document.getElementById('hudDeaths');
+  const streakEl = document.getElementById('hudStreak');
+  if (killsEl) killsEl.textContent = String(gameState.kills);
+  if (deathsEl) deathsEl.textContent = String(gameState.deaths);
+  if (streakEl) streakEl.textContent = String(gameState.streak);
 }
 
 function flashDamageOverlay() {
@@ -1362,16 +1371,18 @@ function initMatch() {
   );
   gameState.entities.push(player);
 
-  const botProfiles = [
-    { name: 'Kurogane', color: '#f43f5e' },
-    { name: 'Viper-X', color: '#10b981' },
-    { name: 'ZeroPulse', color: '#f59e0b' },
-    { name: 'NyxBlade', color: '#a855f7' },
-    { name: 'Ronin-7', color: '#fb7185' },
-  ];
-  botProfiles.forEach((b, idx) => {
-    gameState.entities.push(new Ninja(`bot-${idx}`, b.name, b.color, false));
-  });
+  if (botsEnabled()) {
+    const botProfiles = [
+      { name: 'Kurogane', color: '#f43f5e' },
+      { name: 'Viper-X', color: '#10b981' },
+      { name: 'ZeroPulse', color: '#f59e0b' },
+      { name: 'NyxBlade', color: '#a855f7' },
+      { name: 'Ronin-7', color: '#fb7185' },
+    ];
+    botProfiles.forEach((b, idx) => {
+      gameState.entities.push(new Ninja(`bot-${idx}`, b.name, b.color, false));
+    });
+  }
 
   gameState.camera.x = player.x + player.w / 2;
   gameState.camera.y = player.y + player.h / 2;
@@ -1379,7 +1390,35 @@ function initMatch() {
   updateWeaponHUD();
 }
 
+function enterArenaUI() {
+  const nameVal = document.getElementById('playerNameInput')?.value.trim();
+  gameState.playerName = nameVal || 'ShadowBlade';
+  gameState.started = true;
+
+  sfx.init();
+  initMatch();
+
+  document.getElementById('startScreen')?.classList.add('hidden');
+  const hud = document.getElementById('hudLayer');
+  hud?.classList.remove('hidden');
+  hud?.classList.add('flex');
+  refreshTouchVisibility();
+}
+
 // Color swatch selection on Start Screen
+document.querySelectorAll('.color-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.color-btn').forEach((b) => {
+      b.classList.remove('ring-2', 'ring-white', 'scale-110');
+      b.classList.add('opacity-75');
+    });
+    btn.classList.remove('opacity-75');
+    btn.classList.add('ring-2', 'ring-white', 'scale-110');
+    gameState.playerColor = btn.dataset.color || '#38bdf8';
+  });
+});
+
+// Difficulty selection on Start Screen
 document.querySelectorAll('.diff-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.diff-btn').forEach((b) => {
@@ -1409,23 +1448,7 @@ document.querySelectorAll('.diff-btn').forEach((btn) => {
 });
 
 // Deploy button
-document.getElementById('deployBtn').addEventListener('click', () => {
-  const nameVal = document.getElementById('playerNameInput').value.trim();
-  gameState.playerName = nameVal || 'ShadowBlade';
-  gameState.started = true;
-
-  sfx.init();
-  initMatch();
-
-  document.getElementById('startScreen').classList.add('hidden');
-  const hud = document.getElementById('hudLayer');
-  hud.classList.remove('hidden');
-  hud.classList.add('flex');
-
-  if ('ontouchstart' in window || navigator.maxTouchPoints > 0) {
-    document.getElementById('touchControls').classList.remove('hidden');
-  }
-});
+document.getElementById('deployBtn')?.addEventListener('click', enterArenaUI);
 
 // HUD weapon slot clicks
 [0, 1, 2].forEach((idx) => {
@@ -1438,7 +1461,7 @@ document.getElementById('deployBtn').addEventListener('click', () => {
   }
 });
 
-document.getElementById('btnGrenadeHud').addEventListener('click', () => {
+document.getElementById('btnGrenadeHud')?.addEventListener('click', () => {
   const p = gameState.entities[0];
   if (p) p.throwGrenade();
 });
@@ -1554,7 +1577,7 @@ if (btnTouchFrag) {
 function refreshTouchVisibility() {
   const autoTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
   const show = gameState.started && (autoTouch || gameState.touch.forceTouch);
-  document.getElementById('touchControls').classList.toggle('hidden', !show);
+  document.getElementById('touchControls')?.classList.toggle('hidden', !show);
 }
 
 document.getElementById('btnToggleTouch')?.addEventListener('click', () => {
@@ -1562,19 +1585,26 @@ document.getElementById('btnToggleTouch')?.addEventListener('click', () => {
   refreshTouchVisibility();
 });
 
-canvas.addEventListener('touchmove', (e) => {
-  if (!gameState.started) return;
-  for (const t of e.touches) {
-    if (t.clientX > width * 0.35) {
-      gameState.mouse.x = t.clientX;
-      gameState.mouse.y = t.clientY;
-      break;
+canvas.addEventListener(
+  'touchmove',
+  (e) => {
+    if (!gameState.started) return;
+    for (const t of e.touches) {
+      if (t.clientX > width * 0.35) {
+        gameState.mouse.x = t.clientX;
+        gameState.mouse.y = t.clientY;
+        break;
+      }
     }
-  }
-}, { passive: true });
+  },
+  { passive: true }
+);
 
-// Spawn background bots immediately so the arena looks alive behind the start screen
-initMatch();
+if (DEV?.enabled && DEV?.autoStart) {
+  enterArenaUI();
+} else {
+  initMatch();
+}
 
 let lastTime = performance.now();
 function gameLoop(now) {
@@ -1585,8 +1615,10 @@ function gameLoop(now) {
       ? Math.min(0.05, Math.max(0, rawDt))
       : 0.016;
 
+    const allowBots = botsEnabled();
     for (const ent of gameState.entities) {
       if (!gameState.started && ent.isPlayer) continue;
+      if (!ent.isPlayer && !allowBots) continue;
       ent.update(dt);
     }
     updateCombatAndWorld(dt);
@@ -1621,4 +1653,4 @@ function gameLoop(now) {
   requestAnimationFrame(gameLoop);
 }
 
-requestAnimationFrame(gameLoop);
+requestAnimationFrame(gameLoop); 

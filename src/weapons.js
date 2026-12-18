@@ -1,217 +1,364 @@
-const KEY = 'sf_weapons_v1';
+const STORAGE_KEY = 'sf_weapons_v8';
 
 export const BASE = {
-  id: 'new_weapon',
-  name: 'New Weapon',
-  slot: 'primary',
-  kind: 'projectile',
-  desc: '',
-  cooldown: 0.4,
-  fireRate: 0.4,
+  id: 'custom',
+  name: 'Custom',
+  kind: 'projectile', // projectile | melee | wave | joust | shield
+  slot: 'both',
+  damage: 20,
+  fireRate: 0.35,
+  cooldown: 0.35,
+  magSize: 20,
+  reloadTime: 1.2,
   burstCount: 1,
-  burstDelay: 0,
-  damage: 10,
-  knockback: 150,
-  speed: 700,
-  life: 1.2,
+  burstDelay: 0.08,
+  spread: 0.04,
+  speed: 980,
   gravity: 0,
-  spread: 0,
-  count: 1,
-  radius: 4,
-  magSize: Infinity,
-  reloadTime: 0,
-  splash: 0,
+  life: 1.4,
   fuse: 0,
-  explodeOnHit: false,
-  range: 0,
-  deflect: false,
-  dur: 0,
-  invuln: 0,
-  color: '#e8d9b0',
-  sound: '',
+  count: 1,
+  range: 40,
+  radius: 16,
+  knockback: 260,
+  dur: 0.5,
+  invuln: 1.4,
+  ricochets: 0,
+  minRicochetSpeed: 900,
+  stun: 0,
+  semiAuto: false,
+  chargeMin: 0,
+  chargeMax: 0,
+  color: '#38bdf8',
 };
 
-export const WEAPONS = {};
-
-export function defineWeapon(def) {
-  const merged = { ...BASE, ...def };
-  merged.fireRate = def.fireRate ?? merged.cooldown;
-  WEAPONS[merged.id] = merged;
-  return merged;
+function clone(obj) {
+  return JSON.parse(
+    JSON.stringify(obj, (_, v) => (v === Infinity ? '__INF__' : v)),
+    (_, v) => (v === '__INF__' ? Infinity : v)
+  );
 }
 
-const DEFAULTS = [
-  {
+const CODE_DEFAULTS = {
+  shuriken: {
+    ...BASE,
     id: 'shuriken',
-    name: 'SHURIKEN',
-    slot: 'secondary',
+    name: 'Shuriken',
     kind: 'projectile',
-    type: 'projectile',
+    slot: 'primary',
+    damage: 18,
+    fireRate: 0.28,
     cooldown: 0.28,
-    burstCount: 3,
-    burstDelay: 0.045,
-    speed: 1450,
-    damage: 16,
-    spread: 0.07,
     magSize: Infinity,
     reloadTime: 0,
+    burstCount: 3,
+    burstDelay: 0.07,
+    spread: 0.06,
+    speed: 1050,
+    gravity: 180,
+    life: 1.3,
+    ricochets: 1,
+    minRicochetSpeed: 800,
     color: '#38bdf8',
-    gravity: 160,
-    sound: 'playShuriken',
   },
-  {
+  rifle: {
+    ...BASE,
     id: 'rifle',
-    name: 'AR-76 PULSE',
-    slot: 'primary',
+    name: 'AR-76 Pulse',
     kind: 'projectile',
-    type: 'bullet',
-    cooldown: 0.105,
-    burstCount: 1,
-    speed: 2100,
+    slot: 'primary',
     damage: 14,
-    spread: 0.045,
+    fireRate: 0.11,
+    cooldown: 0.11,
     magSize: 30,
     reloadTime: 1.35,
-    color: '#fbbf24',
-    gravity: 40,
-    sound: 'playRifle',
-  },
-  {
-    id: 'sniper',
-    name: 'RAIL SNIPER',
-    slot: 'primary',
-    kind: 'projectile',
-    type: 'rail',
-    cooldown: 0.95,
-    speed: 3400,
-    damage: 78,
-    spread: 0.005,
-    magSize: 5,
-    reloadTime: 1.8,
-    knockback: 380,
-    color: '#f43f5e',
+    burstCount: 1,
+    spread: 0.055,
+    speed: 1300,
     gravity: 0,
-    sound: 'playSniper',
+    life: 1.1,
+    ricochets: 1,
+    minRicochetSpeed: 950,
+    color: '#fbbf24',
   },
-  {
-    id: 'firework',
-    name: 'FIREWORK LAUNCHER',
-    slot: 'primary',
+  sniper: {
+    ...BASE,
+    id: 'sniper',
+    name: 'Rail Sniper',
     kind: 'projectile',
-    type: 'projectile',
-    cooldown: 1.1,
-    speed: 560,
-    life: 1.4,
-    gravity: 160,
-    radius: 6,
-    damage: 28,
-    splash: 95,
-    fuse: 1.1,
-    explodeOnHit: true,
-    knockback: 520,
-    magSize: 4,
-    reloadTime: 1.6,
-    color: '#ff7a3d',
-    sound: 'playFirework',
-  },
-  {
-    id: 'bell',
-    name: 'STONE BELL',
     slot: 'secondary',
-    kind: 'wave',
-    type: 'wave',
-    cooldown: 0.8,
-    speed: 520,
-    range: 230,
-    radius: 14,
-    damage: 22,
-    knockback: 460,
-    deflect: true,
-    magSize: Infinity,
-    color: '#f2d36b',
-    sound: 'playBell',
+    damage: 100,
+    fireRate: 0.95,
+    cooldown: 0.95,
+    magSize: 5,
+    reloadTime: 1.9,
+    burstCount: 1,
+    spread: 0.005,
+    speed: 2400,
+    gravity: 0,
+    life: 1.1,
+    ricochets: 1,
+    minRicochetSpeed: 1200,
+    color: '#f43f5e',
   },
-  {
-    id: 'spear',
-    name: 'JOUSTING SPEAR',
+  firework: {
+    ...BASE,
+    id: 'firework',
+    name: 'Firework Launcher',
+    kind: 'projectile',
     slot: 'primary',
+    damage: 46,
+    fireRate: 0.72,
+    cooldown: 0.72,
+    magSize: 4,
+    reloadTime: 1.65,
+    burstCount: 1,
+    spread: 0.025,
+    speed: 860,
+    gravity: 220,
+    life: 1.5,
+    fuse: 0.85,
+    radius: 135,
+    knockback: 520,
+    ricochets: 0,
+    color: '#ff7a3d',
+  },
+  bell: {
+    ...BASE,
+    id: 'bell',
+    name: 'Resonance Bell',
+    kind: 'wave',
+    slot: 'secondary',
+    damage: 28,
+    fireRate: 0.48,
+    cooldown: 0.48,
+    magSize: Infinity,
+    reloadTime: 0,
+    speed: 560,
+    range: 260,
+    radius: 12,
+    knockback: 520,
+    color: '#f2d36b',
+  },
+  spear: {
+    ...BASE,
+    id: 'spear',
+    name: 'Joust Spear',
     kind: 'joust',
-    type: 'joust',
-    cooldown: 3.0,
-    speed: 950,
-    dur: 0.55,
-    invuln: 2.0,
-    damage: 42,
-    knockback: 600,
-    magSize: Infinity,
-    color: '#c9d3dc',
-    sound: 'playWhoosh',
-  },
-  {
-    id: 'unarmed',
-    name: 'UNARMED',
     slot: 'both',
-    kind: 'melee',
-    type: 'melee',
-    cooldown: 0.32,
-    range: 40,
-    damage: 8,
-    knockback: 240,
+    damage: 42,
+    fireRate: 4.5,
+    cooldown: 4.5,
     magSize: Infinity,
-    color: '#e8d9b0',
-    sound: 'playHit',
+    reloadTime: 0,
+    speed: 2600,
+    dur: 0.42,
+    invuln: 0.55,
+    knockback: 620,
+    chargeMin: 1,
+    chargeMax: 5,
+    color: '#c084fc',
   },
+  unarmed: {
+    ...BASE,
+    id: 'unarmed',
+    name: 'Unarmed',
+    kind: 'melee',
+    slot: 'both',
+    damage: 10,
+    fireRate: 0.3,
+    cooldown: 0.3,
+    magSize: Infinity,
+    reloadTime: 0,
+    range: 38,
+    knockback: 280,
+    color: '#e2e8f0',
+  },
+  shotgun: {
+    ...BASE,
+    id: 'shotgun',
+    name: 'Breach Shotgun',
+    kind: 'projectile',
+    slot: 'primary',
+    damage: 9,
+    fireRate: 0.85,
+    cooldown: 0.85,
+    magSize: 6,
+    reloadTime: 1.7,
+    count: 9,
+    spread: 0.46,
+    speed: 1150,
+    gravity: 60,
+    life: 0.48,
+    knockback: 140,
+    ricochets: 0,
+    color: '#f97316',
+  },
+  revolver: {
+    ...BASE,
+    id: 'revolver',
+    name: 'Six-Shooter',
+    kind: 'projectile',
+    slot: 'secondary',
+    damage: 24,
+    fireRate: 0.04,
+    cooldown: 0.04,
+    magSize: 6,
+    reloadTime: 1.15,
+    burstCount: 1,
+    spread: 0.025,
+    speed: 1650,
+    gravity: 0,
+    life: 1.2,
+    knockback: 120,
+    ricochets: 0,
+    semiAuto: true,
+    color: '#facc15',
+  },
+  shield: {
+    ...BASE,
+    id: 'shield',
+    name: 'Shield Bash',
+    kind: 'shield',
+    slot: 'both',
+    damage: 38,
+    fireRate: 1.35,
+    cooldown: 1.35,
+    magSize: Infinity,
+    reloadTime: 0,
+    speed: 980,
+    dur: 0.30,
+    knockback: 720,
+    stun: 2.2,
+    invuln: 0.34,
+    color: '#60a5fa',
+  },
+};
+
+export const WEAPON_ORDER = [
+  'shuriken',
+  'rifle',
+  'sniper',
+  'firework',
+  'bell',
+  'spear',
+  'unarmed',
+  'shotgun',
+  'revolver',
+  'shield',
 ];
 
-DEFAULTS.forEach(defineWeapon);
+export const WEAPONS = clone(CODE_DEFAULTS);
 
-const BUILTIN = Object.fromEntries(
-  Object.entries(WEAPONS).map(([id, w]) => [id, JSON.stringify(w)])
-);
+export const LEGACY_WEAPONS = [
+  WEAPONS.shuriken,
+  WEAPONS.rifle,
+  WEAPONS.sniper,
+];
+
+function normalizeWeapon(spec) {
+  const w = { ...BASE, ...spec };
+  if (!w.id) w.id = 'custom_' + Math.random().toString(36).slice(2, 6);
+  if (w.magSize >= 999999 || w.magSize === Infinity || w.magSize === null) {
+    w.magSize = Infinity;
+  } else if (typeof w.magSize === 'string') {
+    w.magSize = parseFloat(w.magSize) || 0;
+  }
+  if (typeof w.fireRate !== 'number' || !Number.isFinite(w.fireRate)) w.fireRate = 0.35;
+  if (typeof w.cooldown !== 'number' || !Number.isFinite(w.cooldown)) w.cooldown = w.fireRate;
+  return w;
+}
+
+export function defineWeapon(spec) {
+  const base = normalizeWeapon(spec);
+  WEAPONS[base.id] = base;
+  syncLegacy();
+  return base;
+}
+
+export function syncLegacy() {
+  LEGACY_WEAPONS[0] = WEAPONS.shuriken || LEGACY_WEAPONS[0];
+  LEGACY_WEAPONS[1] = WEAPONS.rifle || LEGACY_WEAPONS[1];
+  LEGACY_WEAPONS[2] = WEAPONS.sniper || LEGACY_WEAPONS[2];
+}
+
+export function getWeaponByIndex(idx) {
+  return LEGACY_WEAPONS[idx] || LEGACY_WEAPONS[0] || WEAPONS.shuriken;
+}
+
+export function getWeaponById(id) {
+  return WEAPONS[id] || WEAPONS.unarmed || getWeaponByIndex(0);
+}
+
+export function weaponsForSlot(slot) {
+  return Object.values(WEAPONS).filter(
+    (w) => w.slot === slot || w.slot === 'both'
+  );
+}
 
 export function saveWeapons() {
-  if (typeof localStorage === 'undefined') return;
-  const out = {};
-  for (const [id, w] of Object.entries(WEAPONS)) {
-    if (BUILTIN[id] !== JSON.stringify(w)) out[id] = w;
-  }
-  localStorage.setItem(KEY, JSON.stringify(out));
+  try {
+    const out = {};
+    for (const [k, v] of Object.entries(WEAPONS)) {
+      const def = CODE_DEFAULTS[k];
+      if (def && JSON.stringify(v) === JSON.stringify(def)) continue;
+      out[k] = v;
+    }
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(out, (_, v) => (v === Infinity ? '__INF__' : v))
+    );
+  } catch (_) {}
 }
 
 export function loadWeapons() {
-  if (typeof localStorage === 'undefined') return;
   try {
-    const raw = JSON.parse(localStorage.getItem(KEY) || '{}');
-    for (const w of Object.values(raw)) defineWeapon(w);
-  } catch (err) {
-    console.warn('weapons load failed', err);
-  }
+    for (const old of [
+      'sf_weapons_v2',
+      'sf_weapons_v3',
+      'sf_weapons_v4',
+      'sf_weapons_v5',
+      'sf_weapons_v6',
+      'sf_weapons_v7',
+    ]) {
+      try { localStorage.removeItem(old); } catch (_) {}
+    }
+
+    const raw = JSON.parse(
+      localStorage.getItem(STORAGE_KEY) || 'null',
+      (_, v) => (v === '__INF__' ? Infinity : v)
+    );
+    if (raw && typeof raw === 'object') {
+      for (const [k, v] of Object.entries(raw)) {
+        WEAPONS[k] = normalizeWeapon({ ...v, id: v.id || k });
+      }
+      for (const id of WEAPON_ORDER) {
+        if (!WEAPONS[id]) WEAPONS[id] = clone(CODE_DEFAULTS[id]);
+      }
+      syncLegacy();
+    }
+  } catch (_) {}
 }
 
-export function resetWeapons() {
-  if (typeof localStorage !== 'undefined') localStorage.removeItem(KEY);
-  if (typeof location !== 'undefined') location.reload();
+export function exportWeapons() {
+  return JSON.stringify(WEAPONS, (_, v) => (v === Infinity ? 999999 : v), 2);
 }
-
-export const exportWeapons = () => JSON.stringify(WEAPONS, null, 2);
 
 export function importWeapons(json) {
   const data = JSON.parse(json);
-  for (const w of Object.values(data)) defineWeapon(w);
+  for (const [k, v] of Object.entries(data)) {
+    WEAPONS[k] = normalizeWeapon({ ...v, id: v.id || k });
+  }
+  syncLegacy();
   saveWeapons();
 }
 
-export const weaponsForSlot = (slot) =>
-  Object.values(WEAPONS).filter((w) => w.slot === slot || w.slot === 'both');
-
-export const LEGACY_WEAPONS = ['shuriken', 'rifle', 'sniper'].map((id, idx) => ({
-  ...WEAPONS[id],
-  id: idx,
-  keyId: id,
-}));
-
-export function getWeaponByIndex(idx) {
-  return LEGACY_WEAPONS[idx] || LEGACY_WEAPONS[0];
+export function resetWeapons() {
+  for (const k of Object.keys(WEAPONS)) delete WEAPONS[k];
+  Object.assign(WEAPONS, clone(CODE_DEFAULTS));
+  syncLegacy();
+  saveWeapons();
 }
 
 loadWeapons();
+syncLegacy();

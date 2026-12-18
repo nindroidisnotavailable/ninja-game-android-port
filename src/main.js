@@ -8,8 +8,23 @@ import {
 import { DEV } from './devConfig.js';
 import { SoundFX } from './audio.js';
 import { renderScene } from './renderer.js';
-import { WEAPONS, LEGACY_WEAPONS, getWeaponByIndex } from './weapons.js';
-import { createStoneFlowerSpine } from './stoneFlowerSpine.js';
+import {
+  WEAPONS,
+  WEAPON_ORDER,
+  LEGACY_WEAPONS,
+  getWeaponByIndex,
+  getWeaponById,
+  weaponsForSlot,
+} from './weapons.js';
+import {
+  createStoneFlowerSpine,
+  loadStoneFlowerLoadout,
+  saveStoneFlowerLoadout,
+} from './stoneFlowerSpine.js';
+import { damageCrate, updateCrates, initCrates } from './destructible.js';
+import { updateProjectiles } from './projectile.js';
+import { applyArena, DEV_ARENA, exportArena } from './arena.js';
+import { OliveAssets } from './spriteAnimator.js';
 
 const styleEl = document.createElement('style');
 styleEl.textContent = `
@@ -19,59 +34,124 @@ styleEl.textContent = `
     -webkit-user-select: none;
   }
   html, body, #app {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    height: 100%;
+    margin: 0; padding: 0; width: 100%; height: 100%;
     overflow: hidden;
-    background-color: #090d16;
+    background-color: #0b0714;
     font-family: 'Chakra Petch', system-ui, sans-serif;
     color: #e2e8f0;
   }
-  #gameCanvas {
-    display: block;
-    width: 100%;
-    height: 100%;
-    cursor: crosshair;
-  }
-  .mono {
-    font-family: 'JetBrains Mono', ui-monospace, monospace;
-  }
+  #gameCanvas { display: block; width: 100%; height: 100%; cursor: crosshair; }
+  .mono { font-family: 'JetBrains Mono', ui-monospace, monospace; }
   .tactical-panel {
-    background: rgba(15, 23, 42, 0.84);
+    background: rgba(18, 14, 32, 0.86);
     backdrop-filter: blur(10px);
-    border: 1px solid rgba(56, 189, 248, 0.25);
-    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.7), inset 0 0 20px rgba(56, 189, 248, 0.05);
+    border: 1px solid rgba(192, 132, 252, 0.28);
+    box-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.75), inset 0 0 20px rgba(192, 132, 252, 0.06);
   }
   .btn-cyber {
-    background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-    border: 1px solid #38bdf8;
-    box-shadow: 0 0 15px rgba(56, 189, 248, 0.4);
+    background: linear-gradient(135deg, #7c3aed 0%, #4c1d95 100%);
+    border: 1px solid #c084fc;
+    box-shadow: 0 0 15px rgba(192, 132, 252, 0.4);
     transition: all 0.15s ease;
   }
   .btn-cyber:hover {
     transform: translateY(-2px);
-    box-shadow: 0 0 25px rgba(56, 189, 248, 0.75);
-    background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+    box-shadow: 0 0 25px rgba(192, 132, 252, 0.75);
+    background: linear-gradient(135deg, #8b5cf6 0%, #5b21b6 100%);
   }
-  .btn-cyber:active {
-    transform: translateY(1px);
-  }
-  .weapon-slot {
-    transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-  }
+  .weapon-slot { transition: all 0.15s cubic-bezier(0.4, 0, 0.2, 1); }
   .weapon-slot.active {
-    border-color: #38bdf8 !important;
-    background: rgba(14, 165, 233, 0.22);
+    border-color: #c084fc !important;
+    background: rgba(168, 85, 247, 0.24);
     transform: translateY(-4px);
-    box-shadow: 0 4px 15px rgba(56, 189, 248, 0.3);
+    box-shadow: 0 4px 15px rgba(192, 132, 252, 0.35);
   }
   @keyframes pulse-red {
     0%, 100% { box-shadow: inset 0 0 0px rgba(239, 68, 68, 0); }
     50% { box-shadow: inset 0 0 65px rgba(239, 68, 68, 0.5); }
   }
-  .low-health-vignette {
-    animation: pulse-red 1.2s infinite;
+  .low-health-vignette { animation: pulse-red 1.2s infinite; }
+  .sf-drawer-tab {
+    padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 700;
+    text-transform: uppercase; cursor: pointer; border: 1px solid rgba(192,132,252,.25);
+    background: rgba(15,10,28,.8); color: #cbd5e1;
+  }
+  .sf-drawer-tab.active { background: rgba(168,85,247,.25); color: #fff; border-color: #c084fc; }
+  .dev-tool-btn {
+    padding: 5px 9px; border-radius: 8px; font-size: 11px; font-weight: 700;
+    text-transform: uppercase; cursor: pointer;
+    background: rgba(18,14,32,.9); color: #e9d5ff;
+    border: 1px solid rgba(192,132,252,.35);
+  }
+  .dev-tool-btn:hover { background: rgba(124,58,237,.45); border-color: #c084fc; }
+  .dev-tool-btn.on { background: rgba(124,58,237,.75); color: #fff; border-color: #e9d5ff; }
+
+  #sf-dev.sf-dev {
+    position: fixed;
+    top: 56px;
+    right: 12px;
+    width: 340px;
+    max-height: 84vh;
+    overflow-y: auto;
+    z-index: 9999;
+    background: rgba(12, 9, 22, 0.96);
+    border: 1px solid #c084fc;
+    border-radius: 12px;
+    padding: 12px;
+    color: #e2e8f0;
+    font-size: 12px;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.8);
+  }
+  #sf-dev h4 {
+    margin: 0 0 8px 0;
+    font-size: 14px;
+    color: #d8b4fe;
+    display: flex;
+    justify-content: space-between;
+  }
+  #sf-dev section {
+    border-top: 1px solid rgba(192,132,252,0.2);
+    padding: 8px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  #sf-dev label {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+  }
+  #sf-dev input, #sf-dev select, #sf-dev textarea {
+    background: #090614;
+    border: 1px solid #3b3352;
+    color: #fff;
+    border-radius: 6px;
+    padding: 3px 6px;
+    font-size: 11px;
+    max-width: 160px;
+  }
+  #sf-dev textarea { max-width: 100%; width: 100%; }
+  #sf-dev button {
+    background: #241b35;
+    border: 1px solid #7c3aed;
+    color: #e9d5ff;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  #sf-dev button.on, #sf-dev button:hover {
+    background: #7c3aed;
+    color: #fff;
+  }
+  #sf-dev .sf-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding-right: 4px;
   }
 `;
 document.head.appendChild(styleEl);
@@ -82,15 +162,23 @@ app.innerHTML = `
     <canvas id="gameCanvas"></canvas>
     <div id="damageOverlay" class="pointer-events-none fixed inset-0 z-10 transition-opacity duration-300 opacity-0"></div>
 
+    <div id="devToolbar" class="fixed top-2 right-2 z-30 flex flex-wrap gap-1.5 justify-end max-w-[95vw]">
+      <button id="tbDevPanel" class="dev-tool-btn">Dev Panel (\`)</button>
+      <button id="tbSprites" class="dev-tool-btn">Sprites: OFF (V)</button>
+      <button id="tbHitboxes" class="dev-tool-btn">Hitboxes (F4)</button>
+      <button id="tbBots" class="dev-tool-btn">Bots: OFF (F3)</button>
+      <button id="tbInventory" class="dev-tool-btn">Inventory (I)</button>
+      <button id="tbRestart" class="dev-tool-btn">Restart (F2)</button>
+      <button id="tbTime" class="dev-tool-btn">Time: 1.0x</button>
+    </div>
+
     <div id="hudLayer" class="pointer-events-none fixed inset-0 z-20 hidden flex-col justify-between p-4 sm:p-6">
       <div class="flex items-start justify-between gap-4">
-        <div class="tactical-panel rounded-xl px-4 py-2.5 flex items-center gap-5">
-          <button id="btnToggleTouch" type="button" class="pointer-events-auto tactical-panel rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wider text-sky-300 hover:border-sky-400 cursor-pointer">
-            Touch HUD
-          </button>
+        <div class="tactical-panel rounded-xl px-4 py-2.5 flex items-center gap-4">
+          <button id="btnToggleTouch" type="button" class="pointer-events-auto tactical-panel rounded-xl px-3 py-2 text-xs font-bold uppercase tracking-wider text-purple-200 hover:border-purple-400 cursor-pointer">Touch HUD</button>
           <div>
             <div class="text-[10px] uppercase tracking-widest text-slate-400">Kills</div>
-            <div id="hudKills" class="text-2xl font-bold text-sky-400 leading-none">0</div>
+            <div id="hudKills" class="text-2xl font-bold text-purple-300 leading-none">0</div>
           </div>
           <div class="h-7 w-px bg-slate-700"></div>
           <div>
@@ -104,22 +192,12 @@ app.innerHTML = `
           </div>
         </div>
 
-        <div class="hidden xl:flex tactical-panel rounded-xl px-4 py-2 text-xs text-slate-300 gap-3.5 items-center">
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">A/D</kbd> Move</span>
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">W/Space</kbd> Jump</span>
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">RMB/Shift</kbd> Jet</span>
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">LMB</kbd> Fire</span>
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">G/E</kbd> Frag</span>
-          <span><kbd class="px-1.5 py-0.5 bg-slate-800 border border-slate-600 rounded text-sky-300 mono">1-3</kbd> Gun</span>
-        </div>
-
-        <div id="killFeed" class="flex flex-col items-end gap-1.5 w-64"></div>
+        <div id="killFeed" class="flex flex-col items-end gap-1.5 w-64 mr-2 mt-10"></div>
       </div>
 
       <div id="reloadIndicator" class="self-center hidden">
         <div class="tactical-panel px-3 py-1 rounded-full text-xs font-bold tracking-wider text-amber-400 uppercase flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span>
-          Reloading...
+          <span class="w-2 h-2 rounded-full bg-amber-400 animate-ping"></span> Reloading...
         </div>
       </div>
 
@@ -134,149 +212,160 @@ app.innerHTML = `
               <div id="hudHpBar" class="h-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-100" style="width: 100%"></div>
             </div>
           </div>
-
           <div>
             <div class="flex justify-between text-xs font-bold uppercase tracking-wider mb-1">
-              <span class="text-sky-400">Jetpack Thrust</span>
-              <span id="hudFuelText" class="mono text-sky-300">100%</span>
+              <span class="text-purple-300">Jetpack Thrust</span>
+              <span id="hudFuelText" class="mono text-purple-200">100%</span>
             </div>
             <div class="w-full h-2 bg-slate-900 rounded-full overflow-hidden border border-slate-700/80">
-              <div id="hudFuelBar" class="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-75" style="width: 100%"></div>
+              <div id="hudFuelBar" class="h-full bg-gradient-to-r from-purple-500 to-fuchsia-300 transition-all duration-75" style="width: 100%"></div>
             </div>
           </div>
         </div>
 
-        <div class="flex items-end gap-2.5 pointer-events-auto flex-wrap justify-center">
-          <button id="slot-0" type="button" class="weapon-slot active tactical-panel rounded-xl px-3.5 py-2.5 text-left min-w-[100px] border border-slate-700 cursor-pointer">
-            <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
-              <span>[1] THROW</span>
-              <span class="text-cyan-400">∞</span>
-            </div>
-            <div class="text-sm font-bold text-white mt-0.5">SHURIKEN</div>
-            <div class="text-[11px] mono text-slate-300 mt-0.5">3-Burst</div>
-          </button>
+        <div class="flex flex-col items-end gap-2 pointer-events-auto">
+          <div class="flex items-end gap-2 flex-wrap justify-end">
+            <button id="slot-0" type="button" class="weapon-slot active tactical-panel rounded-xl px-3 py-2 text-left min-w-[96px] border border-slate-700 cursor-pointer">
+              <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
+                <span>[1] PRIMARY</span><span id="ammo-0" class="text-cyan-300">∞</span>
+              </div>
+              <div id="slotName0" class="text-xs font-bold text-white mt-0.5">Shuriken</div>
+              <div id="slotSub0" class="text-[10px] mono text-slate-300 mt-0.5">projectile</div>
+            </button>
 
-          <button id="slot-1" type="button" class="weapon-slot tactical-panel rounded-xl px-3.5 py-2.5 text-left min-w-[105px] border border-slate-700 cursor-pointer">
-            <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
-              <span>[2] AUTO</span>
-              <span id="ammo-1" class="mono text-amber-400">30/30</span>
-            </div>
-            <div class="text-sm font-bold text-white mt-0.5">AR-76 PULSE</div>
-            <div class="text-[11px] mono text-slate-300 mt-0.5">Rapid Fire</div>
-          </button>
+            <button id="slot-1" type="button" class="weapon-slot tactical-panel rounded-xl px-3 py-2 text-left min-w-[96px] border border-slate-700 cursor-pointer">
+              <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
+                <span>[2] SECONDARY</span><span id="ammo-1" class="mono text-amber-400">5/5</span>
+              </div>
+              <div id="slotName1" class="text-xs font-bold text-white mt-0.5">Rail Sniper</div>
+              <div id="slotSub1" class="text-[10px] mono text-slate-300 mt-0.5">projectile</div>
+            </button>
 
-          <button id="slot-2" type="button" class="weapon-slot tactical-panel rounded-xl px-3.5 py-2.5 text-left min-w-[105px] border border-slate-700 cursor-pointer">
-            <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
-              <span>[3] HEAVY</span>
-              <span id="ammo-2" class="mono text-rose-400">5/5</span>
-            </div>
-            <div class="text-sm font-bold text-white mt-0.5">RAIL SNIPER</div>
-            <div class="text-[11px] mono text-slate-300 mt-0.5">High Velocity</div>
-          </button>
+            <button id="slot-2" type="button" class="weapon-slot tactical-panel rounded-xl px-3 py-2 text-left min-w-[96px] border border-slate-700 cursor-pointer">
+              <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
+                <span>[3] SPECIAL</span><span class="mono text-purple-300">4/4</span>
+              </div>
+              <div id="slotName2" class="text-xs font-bold text-white mt-0.5">Firework</div>
+              <div id="slotSub2" class="text-[10px] mono text-slate-300 mt-0.5">projectile</div>
+            </button>
 
-          <button id="btnGrenadeHud" type="button" class="tactical-panel rounded-xl px-3 py-2.5 text-center border border-slate-700 hover:border-amber-400 transition cursor-pointer">
-            <div class="text-[10px] text-slate-400 font-bold">[G] FRAG</div>
-            <div id="hudGrenades" class="text-lg font-bold text-amber-400 leading-tight mt-0.5">3</div>
-            <div class="text-[9px] text-slate-400 uppercase">Regen</div>
-          </button>
+            <button id="slot-3" type="button" class="weapon-slot tactical-panel rounded-xl px-3 py-2 text-left min-w-[90px] border border-slate-700 cursor-pointer">
+              <div class="flex justify-between items-center text-[10px] text-slate-400 font-bold">
+                <span>[4] UNARMED</span><span class="mono text-slate-300">∞</span>
+              </div>
+              <div class="text-xs font-bold text-white mt-0.5">Unarmed</div>
+              <div class="text-[10px] mono text-slate-300 mt-0.5">melee</div>
+            </button>
+
+            <button id="btnGrenadeHud" type="button" class="tactical-panel rounded-xl px-3 py-2 text-center border border-slate-700 hover:border-amber-400 transition cursor-pointer">
+              <div class="text-[10px] text-slate-400 font-bold">[G] FRAG</div>
+              <div id="hudGrenades" class="text-lg font-bold text-amber-400 leading-tight mt-0.5">3</div>
+            </button>
+          </div>
+
+          <div class="tactical-panel rounded-lg px-2 py-1 flex items-center gap-1 text-[10px] font-bold flex-wrap max-w-[520px] justify-end" id="allWeaponStrip">
+            ${WEAPON_ORDER.map((id, i) => `<button data-qw="${id}" class="px-1.5 py-1 rounded bg-slate-900/80 border border-slate-700 hover:border-purple-400 text-slate-200 cursor-pointer">${i < 9 ? i + 1 : 0}:${WEAPONS[id]?.name?.split(' ')[0] || id}</button>`).join('')}
+          </div>
         </div>
       </div>
     </div>
 
-    <div id="touchControls" class="fixed inset-0 z-30 pointer-events-none hidden">
-      <div id="joystickZone" class="pointer-events-auto absolute bottom-6 left-6 w-32 h-32 rounded-full bg-slate-900/50 border border-sky-500/30 flex items-center justify-center">
-        <div id="joystickKnob" class="w-12 h-12 rounded-full bg-sky-400/50 border border-sky-300 shadow-lg"></div>
-      </div>
-      <div class="pointer-events-auto absolute bottom-6 right-6 flex flex-col gap-3 items-end">
-        <div class="flex gap-3">
-          <button id="btnTouchGrenade" type="button" class="w-14 h-14 rounded-full bg-amber-500/30 border border-amber-400 text-amber-200 font-bold text-xs active:scale-95">FRAG</button>
-          <button id="btnTouchJet" type="button" class="w-16 h-16 rounded-full bg-sky-500/30 border border-sky-400 text-sky-200 font-bold text-xs active:scale-95">JET</button>
+    <div id="inventoryModal" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div class="tactical-panel max-w-4xl w-full rounded-2xl p-5 border border-purple-400/40 max-h-[90vh] overflow-auto">
+        <div class="flex items-center justify-between mb-4 border-b border-slate-800 pb-3">
+          <div>
+            <div class="text-xs font-bold uppercase tracking-widest text-purple-300">Inventory &amp; Loadout — All ${WEAPON_ORDER.length} Weapons</div>
+            <h2 class="text-2xl font-bold text-white italic">WEAPON SELECT</h2>
+          </div>
+          <div class="flex gap-2">
+            <button id="invOpenLabBtn" class="px-3 py-1.5 rounded-lg bg-purple-600/30 border border-purple-400 text-xs font-bold text-purple-100 cursor-pointer">Weapon Lab ( \` )</button>
+            <button id="closeInvBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Close (I / Esc)</button>
+          </div>
         </div>
-        <button id="btnTouchFire" type="button" class="w-20 h-20 rounded-full bg-rose-500/40 border-2 border-rose-400 text-white font-bold text-sm active:scale-95">FIRE</button>
+        <div id="invEquipped" class="grid grid-cols-2 sm:grid-cols-4 gap-2.5 mb-5"></div>
+        <div class="flex gap-2 mb-3 flex-wrap" id="invTabs">
+          <button data-slot="primary" class="sf-drawer-tab active">Primary [1]</button>
+          <button data-slot="secondary" class="sf-drawer-tab">Secondary [2]</button>
+          <button data-slot="special" class="sf-drawer-tab">Special [3]</button>
+          <button data-slot="all" class="sf-drawer-tab">All ${WEAPON_ORDER.length} Weapons</button>
+        </div>
+        <div id="invWeaponGrid" class="grid grid-cols-1 sm:grid-cols-3 gap-3"></div>
       </div>
     </div>
 
-    <div id="startScreen" class="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/75 backdrop-blur-sm p-4">
-      <div class="tactical-panel max-w-2xl w-full rounded-2xl p-6 sm:p-8 border border-sky-500/40 shadow-2xl">
+    <div id="sfDrawer" class="fixed inset-0 z-40 hidden items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+      <div class="tactical-panel max-w-4xl w-full rounded-2xl p-5 border border-purple-400/40 max-h-[90vh] overflow-auto">
+        <div class="flex items-center justify-between mb-4">
+          <div class="flex gap-2">
+            <button class="sf-drawer-tab active" data-drawer="character">Character &amp; Sprites</button>
+            <button class="sf-drawer-tab" data-drawer="loadout">Weapon Select (I)</button>
+            <button class="sf-drawer-tab" data-drawer="arena">Arena Tools</button>
+          </div>
+          <button id="closeDrawerBtn" class="px-3 py-1.5 rounded-lg bg-slate-800 text-xs font-bold cursor-pointer">Close (Esc)</button>
+        </div>
+        <div id="drawerBody"></div>
+      </div>
+    </div>
+
+    <div id="startScreen" class="fixed inset-0 z-50 flex items-center justify-center bg-[#0b0714]/85 backdrop-blur-sm p-4">
+      <div class="tactical-panel max-w-2xl w-full rounded-2xl p-6 sm:p-8 border border-purple-400/40 shadow-2xl">
         <div class="flex items-center justify-between border-b border-slate-800 pb-4 mb-6">
           <div>
-            <div class="inline-block px-2.5 py-0.5 rounded bg-sky-500/20 border border-sky-400/40 text-sky-300 text-xs font-bold tracking-widest uppercase mb-1">
-              Cyber-Shinobi Arena Combat
+            <div class="inline-block px-2.5 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 text-xs font-bold tracking-widest uppercase mb-1">
+              Somnus / Quarry Arena Combat
             </div>
             <h1 class="text-4xl sm:text-5xl font-bold tracking-tight text-white italic">
-              NINJA<span class="text-sky-400">.IO</span>
+              STONE<span class="text-purple-400">FLOWER</span>
             </h1>
           </div>
           <div class="text-right hidden sm:block">
-            <div class="text-xs text-slate-400 uppercase tracking-wider">Arena Mode</div>
-            <div class="text-sm font-bold text-emerald-400">FREE-FOR-ALL DEATHMATCH</div>
+            <div class="text-xs text-slate-400 uppercase tracking-wider">Prototype Build</div>
+            <div class="text-sm font-bold text-emerald-400">DEV SANDBOX READY</div>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
           <div>
-            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Shinobi Callsign</label>
-            <input id="playerNameInput" type="text" value="ShadowBlade" maxlength="14"
-              class="w-full bg-slate-900/90 border border-slate-700 focus:border-sky-400 rounded-lg px-3.5 py-2.5 text-white font-bold outline-none transition">
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Operative Callsign</label>
+            <input id="playerNameInput" type="text" value="Olive" maxlength="14"
+              class="w-full bg-slate-900/90 border border-slate-700 focus:border-purple-400 rounded-lg px-3.5 py-2.5 text-white font-bold outline-none transition">
           </div>
           <div>
-            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Scarf &amp; Visor Energy</label>
+            <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Accent Energy</label>
             <div class="flex gap-2.5 items-center h-[42px]" id="colorPicker">
-              <button type="button" data-color="#38bdf8" class="color-btn w-8 h-8 rounded-lg bg-sky-400 ring-2 ring-white scale-110 transition cursor-pointer"></button>
+              <button type="button" data-color="#c084fc" class="color-btn w-8 h-8 rounded-lg bg-purple-400 ring-2 ring-white scale-110 transition cursor-pointer"></button>
+              <button type="button" data-color="#38bdf8" class="color-btn w-8 h-8 rounded-lg bg-sky-400 opacity-75 hover:opacity-100 transition cursor-pointer"></button>
               <button type="button" data-color="#f43f5e" class="color-btn w-8 h-8 rounded-lg bg-rose-500 opacity-75 hover:opacity-100 transition cursor-pointer"></button>
               <button type="button" data-color="#10b981" class="color-btn w-8 h-8 rounded-lg bg-emerald-500 opacity-75 hover:opacity-100 transition cursor-pointer"></button>
               <button type="button" data-color="#f59e0b" class="color-btn w-8 h-8 rounded-lg bg-amber-500 opacity-75 hover:opacity-100 transition cursor-pointer"></button>
-              <button type="button" data-color="#a855f7" class="color-btn w-8 h-8 rounded-lg bg-purple-500 opacity-75 hover:opacity-100 transition cursor-pointer"></button>
             </div>
           </div>
         </div>
 
-        <div class="bg-slate-900/70 rounded-xl p-4 border border-slate-800 mb-6">
-          <div class="text-xs font-bold uppercase tracking-wider text-sky-400 mb-3">Tactical Controls</div>
-          <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">A / D</span>
-              <span class="text-slate-300">Run &amp; Air Strafe</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">W / Space</span>
-              <span class="text-slate-300">Jump &amp; Wall-Kick</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">RMB / Shift</span>
-              <span class="text-slate-300">Jetpack Thrusters</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">Left Click</span>
-              <span class="text-slate-300">Aim &amp; Fire Weapon</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">1 - 3 / Wheel</span>
-              <span class="text-slate-300">Switch Weapons</span>
-            </div>
-            <div class="flex items-center gap-2">
-              <span class="px-2 py-1 bg-slate-800 border border-slate-600 rounded mono text-sky-300 font-bold">G / E / R</span>
-              <span class="text-slate-300">Grenade / Reload</span>
-            </div>
+        <div class="bg-slate-900/70 rounded-xl p-4 border border-slate-800 mb-5">
+          <div class="text-xs font-bold uppercase tracking-wider text-purple-300 mb-2">Controls &amp; Dev Keys</div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-xs">
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">A/D</kbd> Move</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">Space</kbd> Jump / Wall-Kick</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">W+D / W+A</kbd> Front / Backflip</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">S</kbd> Prone</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">Shift/RMB</kbd> Jetpack</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">Hold LMB</kbd> Charge Joust</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">1-9 / 0 / Wheel</kbd> Weapons</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">I</kbd> Inventory</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">V</kbd> Sprites Toggle</span>
+            <span><kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-purple-300 mono">\`</kbd> Dev Panel</span>
           </div>
         </div>
-        <div class="mb-6">
-          <label class="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5">Bot Difficulty</label>
-          <div class="grid grid-cols-3 gap-2.5" id="difficultyPicker">
-            <button type="button" data-diff="easy" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-emerald-400 transition cursor-pointer">
-              Easy
-            </button>
-            <button type="button" data-diff="medium" class="diff-btn py-2 px-3 rounded-lg bg-sky-500/20 border border-sky-400 text-white font-bold text-xs uppercase tracking-wider ring-2 ring-sky-400/50 transition cursor-pointer">
-              Medium
-            </button>
-            <button type="button" data-diff="hard" class="diff-btn py-2 px-3 rounded-lg bg-slate-900/90 border border-slate-700 text-slate-300 font-bold text-xs uppercase tracking-wider hover:border-rose-400 transition cursor-pointer">
-              Hard
-            </button>
-          </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button id="deployBtn" type="button" class="btn-cyber w-full py-3.5 rounded-xl text-white font-bold text-base tracking-wider uppercase cursor-pointer">
+            Enter Arena
+          </button>
+          <button id="devQuickBtn" type="button" class="w-full py-3.5 rounded-xl bg-slate-800 border border-purple-400/40 text-purple-200 font-bold text-base tracking-wider uppercase cursor-pointer hover:border-purple-300">
+            Dev Sandbox (No Bots)
+          </button>
         </div>
-        <button id="deployBtn" type="button" class="btn-cyber w-full py-3.5 rounded-xl text-white font-bold text-lg tracking-wider uppercase cursor-pointer">
-          Deploy Into Arena
-        </button>
       </div>
     </div>
   </div>
@@ -301,17 +390,18 @@ resizeCanvas();
 const gameState = {
   started: false,
   difficulty: 'medium',
-  playerName: 'ShadowBlade',
-  playerColor: '#38bdf8',
+  playerName: 'Olive',
+  playerColor: '#c084fc',
+  characterMode: 'hybrid',
   kills: 0,
   deaths: 0,
   streak: 0,
-  camera: { x: 1500, y: 900, shake: 0 },
+  camera: { x: 1400, y: 1100, shake: 0 },
   mouse: {
     x: width / 2,
     y: height / 2,
-    worldX: 1500,
-    worldY: 900,
+    worldX: 1400,
+    worldY: 1100,
     leftDown: false,
     rightDown: false,
   },
@@ -334,6 +424,8 @@ const spine = createStoneFlowerSpine({
   getHeight: () => height,
   spawnParticle,
   addFloatingText,
+  openDesigner: () => openDrawer('character'),
+  openWeaponSelect: () => openInventory(),
 });
 
 function botsEnabled() {
@@ -353,70 +445,32 @@ function spawnRagdoll(ninja) {
   const cy = ninja.y + ninja.h / 2;
   const parts = [
     { dx: 0, dy: -16, color: ninja.color, r: 9 },
-    { dx: 0, dy: 0, color: '#0f172a', r: 10 },
+    { dx: 0, dy: 0, color: '#3b2f2f', r: 10 },
     { dx: -8, dy: 14, color: '#1e293b', r: 6 },
     { dx: 8, dy: 14, color: '#334155', r: 6 },
   ];
   for (const p of parts) {
     gameState.ragdolls.push({
-      x: cx + p.dx,
-      y: cy + p.dy,
+      x: cx + p.dx, y: cy + p.dy,
       vx: ninja.vx * 0.6 + (Math.random() - 0.5) * 340,
       vy: ninja.vy * 0.5 - 160 - Math.random() * 160,
-      r: p.r,
-      color: p.color,
-      life: 2.2,
+      r: p.r, color: p.color, life: 2.2,
     });
   }
 }
 
 const DIFFICULTY_CONFIG = {
-  easy: {
-    hp: 65,
-    decisionMin: 0.55,
-    decisionRand: 0.55,
-    moveScale: 0.62,
-    jumpChance: 0.15,
-    jetChance: 0.05,
-    wallKickChance: 0.2,
-    fireChance: 0.42,
-    burstMin: 0.18,
-    burstRand: 0.2,
-    leadFactor: 0.0,
-    aimJitter: 0.28,
-    allowSniper: false,
-  },
-  medium: {
-    hp: 85,
-    decisionMin: 0.35,
-    decisionRand: 0.4,
-    moveScale: 0.82,
-    jumpChance: 0.42,
-    jetChance: 0.28,
-    wallKickChance: 0.6,
-    fireChance: 0.6,
-    burstMin: 0.25,
-    burstRand: 0.3,
-    leadFactor: 0.06,
-    aimJitter: 0.12,
-    allowSniper: true,
-  },
-  hard: {
-    hp: 100,
-    decisionMin: 0.25,
-    decisionRand: 0.35,
-    moveScale: 1.0,
-    jumpChance: 0.7,
-    jetChance: 0.65,
-    wallKickChance: 1.0,
-    fireChance: 0.75,
-    burstMin: 0.35,
-    burstRand: 0.45,
-    leadFactor: 0.14,
-    aimJitter: 0.0,
-    allowSniper: true,
-  },
+  easy: { hp: 65, decisionMin: 0.55, decisionRand: 0.55, moveScale: 0.62, jumpChance: 0.15, jetChance: 0.05, wallKickChance: 0.2, fireChance: 0.42, burstMin: 0.18, burstRand: 0.2, leadFactor: 0.0, aimJitter: 0.28, allowSniper: false },
+  medium: { hp: 85, decisionMin: 0.35, decisionRand: 0.4, moveScale: 0.82, jumpChance: 0.42, jetChance: 0.28, wallKickChance: 0.6, fireChance: 0.6, burstMin: 0.25, burstRand: 0.3, leadFactor: 0.06, aimJitter: 0.12, allowSniper: true },
+  hard: { hp: 100, decisionMin: 0.25, decisionRand: 0.35, moveScale: 1.0, jumpChance: 0.7, jetChance: 0.65, wallKickChance: 1.0, fireChance: 0.75, burstMin: 0.35, burstRand: 0.45, leadFactor: 0.14, aimJitter: 0.0, allowSniper: true },
 };
+
+function makeAmmo() {
+  return WEAPON_ORDER.map((id) => {
+    const w = WEAPONS[id];
+    return w && w.magSize !== Infinity ? w.magSize : Infinity;
+  });
+}
 
 class Ninja {
   constructor(id, name, color, isPlayer = false) {
@@ -424,10 +478,24 @@ class Ninja {
     this.name = name;
     this.color = color;
     this.isPlayer = isPlayer;
+
+    this.baseW = 28;
+    this.baseH = 56;
     this.w = 28;
     this.h = 56;
-    this.x = 1500;
-    this.y = 900;
+    this.prone = false;
+    this.flipLatch = false;
+    this.stunTimer = 0;
+
+    this.sfCharging = false;
+    this.sfChargeTime = 0;
+    this.sfChargeTarget = 0;
+    this.sfJoustDamage = 0;
+    this.sfJoustKnockback = 0;
+    this.sfJoustSpeed = 0;
+
+    this.x = 1400;
+    this.y = 1100;
     this.vx = 0;
     this.vy = 0;
     this.grounded = false;
@@ -446,7 +514,7 @@ class Ninja {
     this.invulnTimer = 0;
 
     this.weaponIndex = 0;
-    this.ammo = [Infinity, 30, 5];
+    this.ammo = makeAmmo();
     this.fireCooldown = 0;
     this.reloadTimer = 0;
     this.burstQueue = 0;
@@ -459,10 +527,7 @@ class Ninja {
     this.runCycle = 0;
     this.bodyLean = 0;
     this.recoilOffset = 0;
-    this.scarfNodes = Array.from({ length: 7 }, () => ({
-      x: this.x,
-      y: this.y - 16,
-    }));
+    this.scarfNodes = Array.from({ length: 7 }, () => ({ x: this.x, y: this.y - 16 }));
 
     this.ai = {
       targetId: null,
@@ -478,61 +543,147 @@ class Ninja {
   }
 
   spawn() {
-    const pt = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
-    this.x = pt.x + (Math.random() * 80 - 40);
-    this.y = pt.y;
+    this.prone = false;
+    this.w = this.baseW;
+    this.h = this.baseH;
+    this.stunTimer = 0;
+    this.sfCharging = false;
+    this.sfChargeTime = 0;
+
+    const pt = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)] || { x: 400, y: 1450 };
+    this.x = pt.x + (Math.random() * 40 - 20);
+    this.y = pt.y - this.h;
     this.vx = 0;
     this.vy = 0;
     this.hp = this.maxHp;
     this.fuel = this.maxFuel;
-    this.ammo = [Infinity, 30, 5];
+    this.ammo = makeAmmo();
     this.reloadTimer = 0;
     this.burstQueue = 0;
     this.grenades = 3;
     this.alive = true;
     this.respawnTimer = 0;
-    this.invulnTimer = 1.5;
+    this.invulnTimer = 1.2;
     this.scarfNodes = Array.from({ length: 7 }, () => ({
       x: this.x + this.w / 2,
       y: this.y + 14,
     }));
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 12; i++) {
       spawnParticle(
-        this.x + this.w / 2,
-        this.y + this.h / 2,
-        (Math.random() - 0.5) * 320,
-        (Math.random() - 0.5) * 320,
-        this.color,
-        0.45,
-        5
+        this.x + this.w / 2, this.y + this.h / 2,
+        (Math.random() - 0.5) * 280,
+        (Math.random() - 0.5) * 280,
+        this.color, 0.4, 4.5
       );
     }
   }
 
+  isSemiAutoWeapon() {
+    const w = this.getActiveSFWeapon();
+    return Boolean(w?.semiAuto);
+  }
+
+  setProne(want) {
+    if (!this.alive || (this.stunTimer || 0) > 0) return;
+    if ((this.sfJoustTimer || 0) > 0 || (this.sfShieldTimer || 0) > 0) return;
+    if (want && this.sfCharging) return;
+    if (want === this.prone) return;
+
+    const feetY = this.y + this.h;
+    const centerX = this.x + this.w / 2;
+
+    if (want) {
+      this.prone = true;
+      this.w = 44;
+      this.h = 24;
+      this.x = centerX - this.w / 2;
+      this.y = feetY - this.h;
+      if (this.vy > 180) this.vy = 180;
+    } else {
+      const standW = this.baseW;
+      const standH = this.baseH;
+      const standX = centerX - standW / 2;
+      const standY = feetY - standH;
+      let blocked = false;
+      for (const p of PLATFORMS) {
+        if (p.alive === false) continue;
+        if (aabbOverlap(standX, standY, standW, standH, p.x, p.y, p.w, p.h)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) return;
+      this.prone = false;
+      this.w = standW;
+      this.h = standH;
+      this.x = standX;
+      this.y = standY;
+    }
+  }
+
+  getActiveSFWeapon() {
+    const id = this.sfWeaponId || this.sfLoadout?.primary || 'shuriken';
+    return WEAPONS[id] || WEAPONS.shuriken || WEAPONS.unarmed;
+  }
+
   selectWeapon(idx) {
-    if (idx < 0 || idx >= LEGACY_WEAPONS.length || this.weaponIndex === idx) return;
+    if (idx < 0 || idx >= WEAPON_ORDER.length) return;
+    if (this.sfCharging) this.cancelCharge();
     this.weaponIndex = idx;
+    const id = WEAPON_ORDER[idx];
+    this.sfWeaponId = id;
     this.burstQueue = 0;
     this.reloadTimer = 0;
     if (this.isPlayer) updateWeaponHUD();
   }
 
+  pickBotWeapon(cfg, dist) {
+    const diff = gameState.difficulty;
+    const targetDmg = diff === 'easy' ? 15 : diff === 'hard' ? 65 : 35;
+
+    const candidates = WEAPON_ORDER.map((id) => WEAPONS[id]).filter(Boolean);
+    let total = 0;
+    const weighted = candidates.map((w) => {
+      let dmg = w.damage || 10;
+      if (w.id === 'shotgun') dmg = 28;
+      if (w.id === 'unarmed') dmg = 8;
+      if (w.id === 'shield') dmg = 30;
+
+      let distWeight = 1;
+      if (w.id === 'sniper') distWeight = dist > 550 ? 2.2 : 0.15;
+      else if (w.id === 'rifle' || w.id === 'revolver' || w.id === 'firework') distWeight = dist > 260 ? 1.5 : 0.5;
+      else if (w.id === 'shotgun') distWeight = dist < 420 ? 1.8 : 0.2;
+      else if (w.id === 'bell' || w.id === 'spear' || w.id === 'shield' || w.id === 'unarmed') distWeight = dist < 380 ? 1.6 : 0.25;
+
+      const dmgWeight = Math.exp(-Math.pow((dmg - targetDmg) / 28, 2)) + 0.08;
+      const weight = Math.max(0.01, dmgWeight * distWeight);
+      total += weight;
+      return { w, weight };
+    });
+
+    let r = Math.random() * total;
+    for (const item of weighted) {
+      r -= item.weight;
+      if (r <= 0) {
+        const idx = WEAPON_ORDER.indexOf(item.w.id);
+        if (idx >= 0) this.selectWeapon(idx);
+        return;
+      }
+    }
+    this.selectWeapon(0);
+  }
+
   startReload() {
-    const w = getWeaponByIndex(this.weaponIndex);
-    if (
-      w.magSize === Infinity ||
-      this.reloadTimer > 0 ||
-      this.ammo[this.weaponIndex] >= w.magSize
-    )
-      return;
-    this.reloadTimer = w.reloadTime;
+    const w = this.getActiveSFWeapon();
+    if (w.magSize === Infinity || this.reloadTimer > 0) return;
+    this.reloadTimer = w.reloadTime || 1.2;
   }
 
   throwGrenade() {
-    if (!this.alive || this.grenades <= 0) return;
+    if (!this.alive || this.grenades <= 0 || (this.stunTimer || 0) > 0) return;
     this.grenades--;
     const cx = this.x + this.w / 2;
-    const cy = this.y + 20;
+    const cy = this.y + Math.min(20, this.h * 0.5);
     const speed = 780;
     gameState.grenades.push({
       ownerId: this.id,
@@ -547,79 +698,112 @@ class Ninja {
     if (this.isPlayer) updateWeaponHUD();
   }
 
-  tryFire() {
-    if (!this.alive || this.reloadTimer > 0 || this.fireCooldown > 0) return;
-    const w = WEAPONS[this.weaponIndex];
-    if (w.magSize !== Infinity && this.ammo[this.weaponIndex] <= 0) {
-      this.startReload();
-      return;
+  beginJoustCharge() {
+    if (!this.alive || this.sfCharging || (this.sfCooldown || 0) > 0 || (this.stunTimer || 0) > 0) return false;
+    const spec = this.getActiveSFWeapon();
+    if (spec.kind !== 'joust') return false;
+    if ((this.sfJoustTimer || 0) > 0 || (this.sfShieldTimer || 0) > 0) return false;
+
+    this.setProne(false);
+    this.sfCharging = true;
+    this.sfChargeTime = 0;
+
+    if (this.isPlayer) {
+      this.sfChargeTarget = 0;
+    } else {
+      const diff = gameState.difficulty;
+      const base = diff === 'easy' ? 1.3 : diff === 'hard' ? 3.6 : 2.4;
+      this.sfChargeTarget = base + Math.random() * 0.8;
     }
-    this.fireCooldown = w.fireRate;
-    this.burstQueue = w.burstCount;
-    this.burstTimer = 0;
+    return true;
   }
 
-  fireSingleShot() {
-    const w = WEAPONS[this.weaponIndex];
-    if (w.magSize !== Infinity) {
-      if (this.ammo[this.weaponIndex] <= 0) {
-        this.burstQueue = 0;
+  cancelCharge() {
+    if (!this.sfCharging) return;
+    this.sfCharging = false;
+    this.sfChargeTime = 0;
+    this.sfCooldown = Math.max(this.sfCooldown || 0, 0.5);
+  }
+
+  releaseJoustCharge() {
+    if (!this.sfCharging) return;
+    const spec = this.getActiveSFWeapon();
+    const maxC = spec.chargeMax && spec.chargeMax > 0 ? spec.chargeMax : 5;
+    const minC = spec.chargeMin && spec.chargeMin > 0 ? spec.chargeMin : 1;
+    const t = this.sfChargeTime || 0;
+    this.sfCharging = false;
+    this.sfChargeTime = 0;
+
+    if (t < minC) {
+      this.sfCooldown = Math.max(this.sfCooldown || 0, 0.5);
+      return;
+    }
+    const strength = Math.max(0.2, Math.min(1, t / maxC));
+    spine.fireStoneFlowerWeapon(this, strength);
+  }
+
+  updateCharge(dt) {
+    if (!this.sfCharging) return;
+    if (!this.alive || (this.stunTimer || 0) > 0) {
+      this.cancelCharge();
+      return;
+    }
+    const spec = this.getActiveSFWeapon();
+    if (spec.kind !== 'joust') {
+      this.cancelCharge();
+      return;
+    }
+    const maxC = spec.chargeMax && spec.chargeMax > 0 ? spec.chargeMax : 5;
+    this.sfChargeTime = Math.min(maxC, (this.sfChargeTime || 0) + dt);
+
+    if (this.isPlayer) {
+      const holding = gameState.mouse.leftDown || gameState.touch.fire;
+      if (!holding) {
+        this.releaseJoustCharge();
+      }
+    } else {
+      const target = this.sfChargeTarget || 2;
+      if (this.sfChargeTime >= target) {
+        this.releaseJoustCharge();
+      }
+    }
+  }
+
+  tryFire() {
+    if (!this.alive || this.reloadTimer > 0 || this.fireCooldown > 0) return;
+    if ((this.stunTimer || 0) > 0) return;
+
+    const w = this.getActiveSFWeapon();
+    if (w.kind === 'joust') {
+      if (!this.sfCharging && (this.sfCooldown || 0) <= 0) {
+        this.beginJoustCharge();
+      }
+      return;
+    }
+
+    if ((this.sfCooldown || 0) > 0) return;
+
+    const isMagWeapon = w.kind === 'projectile' && w.magSize !== Infinity;
+    if (isMagWeapon) {
+      const idx = WEAPON_ORDER.indexOf(w.id);
+      const slot = idx >= 0 ? idx : this.weaponIndex;
+      if ((this.ammo[slot] ?? w.magSize) <= 0) {
         this.startReload();
         return;
       }
-      this.ammo[this.weaponIndex]--;
-      if (this.isPlayer) updateWeaponHUD();
-      if (this.ammo[this.weaponIndex] === 0) this.startReload();
     }
 
-    const spreadAngle = this.aimAngle + (Math.random() - 0.5) * w.spread;
-    const muzzleX = this.x + this.w / 2 + Math.cos(this.aimAngle) * 26;
-    const muzzleY = this.y + 24 + Math.sin(this.aimAngle) * 26;
-
-    this.recoilOffset = w.id === 2 ? 11 : 5;
-    this.vx -= Math.cos(this.aimAngle) * (w.id === 2 ? 190 : 28);
-    this.vy -= Math.sin(this.aimAngle) * (w.id === 2 ? 90 : 12);
-
-    if (this.isPlayer) {
-      gameState.camera.shake = Math.max(
-        gameState.camera.shake,
-        w.id === 2 ? 12 : w.id === 1 ? 3 : 2
-      );
+    const fired = spine.fireStoneFlowerWeapon(this);
+    if (fired) {
+      this.fireCooldown = w.fireRate ?? 0.3;
+      if (isMagWeapon) {
+        const idx = WEAPON_ORDER.indexOf(w.id);
+        const slot = idx >= 0 ? idx : this.weaponIndex;
+        this.ammo[slot] = Math.max(0, (this.ammo[slot] ?? w.magSize) - 1);
+        if (this.ammo[slot] === 0) this.startReload();
+        if (this.isPlayer) updateWeaponHUD();
+      }
     }
-
-    if (w.id === 0) sfx.playShuriken();
-    else if (w.id === 1) sfx.playRifle();
-    else sfx.playSniper();
-
-    for (let i = 0; i < 4; i++) {
-      spawnParticle(
-        muzzleX,
-        muzzleY,
-        Math.cos(spreadAngle) * (200 + Math.random() * 250) +
-          (Math.random() - 0.5) * 120,
-        Math.sin(spreadAngle) * (200 + Math.random() * 250) +
-          (Math.random() - 0.5) * 120,
-        w.color,
-        0.14,
-        3.5
-      );
-    }
-
-    gameState.projectiles.push({
-      ownerId: this.id,
-      weaponId: w.id,
-      x: muzzleX,
-      y: muzzleY,
-      prevX: muzzleX,
-      prevY: muzzleY,
-      vx: Math.cos(spreadAngle) * w.speed,
-      vy: Math.sin(spreadAngle) * w.speed,
-      damage: w.damage,
-      gravity: w.gravity,
-      color: w.color,
-      life: w.id === 2 ? 0.65 : 1.6,
-      rot: spreadAngle,
-    });
   }
 
   takeDamage(amount, attackerId) {
@@ -640,15 +824,13 @@ class Ninja {
     if (!this.alive) return;
     this.alive = false;
     this.respawnTimer = 3.2;
+    this.stunTimer = 0;
+    this.sfCharging = false;
+    this.sfChargeTime = 0;
 
     const attacker = gameState.entities.find((e) => e.id === attackerId);
     const killerName = attacker ? attacker.name : 'Arena Hazard';
-    addKillFeed(
-      killerName,
-      this.name,
-      attacker && attacker.isPlayer,
-      this.isPlayer
-    );
+    addKillFeed(killerName, this.name, attacker && attacker.isPlayer, this.isPlayer);
 
     if (attacker && attacker.isPlayer && !this.isPlayer) {
       gameState.kills++;
@@ -664,21 +846,18 @@ class Ninja {
     spawnRagdoll(this);
     for (let i = 0; i < 24; i++) {
       spawnParticle(
-        this.x + this.w / 2,
-        this.y + this.h / 2,
+        this.x + this.w / 2, this.y + this.h / 2,
         (Math.random() - 0.5) * 520,
         (Math.random() - 0.5) * 520 - 120,
-        this.color,
-        0.6,
-        5
+        this.color, 0.6, 5
       );
     }
     sfx.playExplosion(0.22);
   }
 
   updateAI(dt) {
-    const cfg =
-      DIFFICULTY_CONFIG[gameState.difficulty] || DIFFICULTY_CONFIG.medium;
+    const stunned = (this.stunTimer || 0) > 0;
+    const cfg = DIFFICULTY_CONFIG[gameState.difficulty] || DIFFICULTY_CONFIG.medium;
     this.ai.decisionTimer -= dt;
     let nearest = null;
     let bestDist = Infinity;
@@ -686,15 +865,11 @@ class Ninja {
     for (const other of gameState.entities) {
       if (other.id === this.id || !other.alive) continue;
       const d = Math.hypot(other.x - this.x, other.y - this.y);
-      if (d < bestDist) {
-        bestDist = d;
-        nearest = other;
-      }
+      if (d < bestDist) { bestDist = d; nearest = other; }
     }
 
-    if (this.ai.decisionTimer <= 0) {
-      this.ai.decisionTimer =
-        cfg.decisionMin + Math.random() * cfg.decisionRand;
+    if (!stunned && !this.sfCharging && this.ai.decisionTimer <= 0) {
+      this.ai.decisionTimer = cfg.decisionMin + Math.random() * cfg.decisionRand;
       if (nearest) {
         const dx = nearest.x - this.x;
         if (Math.abs(dx) > this.ai.preferredRange + 80)
@@ -703,36 +878,24 @@ class Ninja {
           this.ai.moveDir = -Math.sign(dx) * cfg.moveScale;
         else this.ai.moveDir = (Math.random() < 0.5 ? -1 : 1) * cfg.moveScale;
 
-        this.ai.wantJump =
-          nearest.y < this.y - 70 && Math.random() < cfg.jumpChance;
-        this.ai.wantJet =
-          nearest.y < this.y - 140 &&
-          this.fuel > 35 &&
-          Math.random() < cfg.jetChance;
+        this.ai.wantJump = nearest.y < this.y - 70 && Math.random() < cfg.jumpChance;
+        this.ai.wantJet = nearest.y < this.y - 140 && this.fuel > 35 && Math.random() < cfg.jetChance;
         if (bestDist < 850 && Math.random() < cfg.fireChance) {
           this.ai.burstFireTimer = cfg.burstMin + Math.random() * cfg.burstRand;
-          if (cfg.allowSniper && bestDist > 620) this.selectWeapon(2);
-          else if (bestDist > 260) this.selectWeapon(1);
-          else this.selectWeapon(0);
+          this.pickBotWeapon(cfg, bestDist);
         }
       } else {
         this.ai.moveDir = (Math.random() < 0.5 ? -1 : 1) * cfg.moveScale;
         this.ai.wantJump = Math.random() < 0.2;
-        this.ai.wantJet = false;
       }
     }
 
-    let moveX = this.ai.moveDir;
-    let jumpPressed = this.ai.wantJump;
+    let moveX = stunned ? 0 : this.ai.moveDir;
+    let jumpPressed = stunned ? false : this.ai.wantJump;
     this.ai.wantJump = false;
-    const jetPressed = this.ai.wantJet && this.fuel > 15;
+    const jetPressed = !stunned && this.ai.wantJet && this.fuel > 15;
 
-    if (
-      this.onWall !== 0 &&
-      !this.grounded &&
-      this.vy > 40 &&
-      Math.random() < cfg.wallKickChance
-    ) {
+    if (!stunned && this.onWall !== 0 && !this.grounded && this.vy > 40 && Math.random() < cfg.wallKickChance) {
       jumpPressed = true;
       moveX = -this.onWall * cfg.moveScale;
     }
@@ -746,7 +909,7 @@ class Ninja {
       this.aimAngle = Math.atan2(ty - cy, tx - cx) + jitter;
     }
 
-    if (this.ai.burstFireTimer > 0) {
+    if (!stunned && this.ai.burstFireTimer > 0) {
       this.ai.burstFireTimer -= dt;
       this.tryFire();
     }
@@ -755,32 +918,54 @@ class Ninja {
   }
 
   updatePlayer(dt) {
-    let moveX = 0;
-    if (gameState.keys['KeyA'] || gameState.keys['ArrowLeft']) moveX -= 1;
-    if (gameState.keys['KeyD'] || gameState.keys['ArrowRight']) moveX += 1;
-    if (Math.abs(gameState.touch.moveX) > 0.15) moveX = gameState.touch.moveX;
+    const stunned = (this.stunTimer || 0) > 0;
 
-    const jumpPressed = Boolean(
-      gameState.keys['KeyW'] ||
-        gameState.keys['ArrowUp'] ||
-        gameState.keys['Space']
-    );
-    const jetPressed = Boolean(
+    let moveX = 0;
+    if (!stunned) {
+      if (gameState.keys['KeyA'] || gameState.keys['ArrowLeft']) moveX -= 1;
+      if (gameState.keys['KeyD'] || gameState.keys['ArrowRight']) moveX += 1;
+      if (Math.abs(gameState.touch.moveX) > 0.15) moveX = gameState.touch.moveX;
+    }
+
+    const up = !stunned && Boolean(gameState.keys['KeyW'] || gameState.keys['ArrowUp']);
+    const left = !stunned && Boolean(gameState.keys['KeyA'] || gameState.keys['ArrowLeft']);
+    const right = !stunned && Boolean(gameState.keys['KeyD'] || gameState.keys['ArrowRight']);
+    const wantProne = !stunned && !this.sfCharging && Boolean(gameState.keys['KeyS'] || gameState.keys['ArrowDown']);
+
+    this.setProne(wantProne);
+
+    const jumpPressed = !stunned && Boolean(gameState.keys['Space']);
+    const jetPressed = !stunned && !this.prone && !this.sfCharging && Boolean(
       gameState.keys['ShiftLeft'] ||
         gameState.keys['ShiftRight'] ||
         gameState.mouse.rightDown ||
         gameState.touch.jet
     );
 
-    const cx = this.x + this.w / 2;
-    const cy = this.y + 24;
-    this.aimAngle = Math.atan2(
-      gameState.mouse.worldY - cy,
-      gameState.mouse.worldX - cx
-    );
+    if (!stunned) {
+      if (up && right && !this.flipLatch) {
+        this.flipLatch = true;
+        this.setProne(false);
+        spine.triggerFrontflip(this, 1);
+      } else if (up && left && !this.flipLatch) {
+        this.flipLatch = true;
+        this.setProne(false);
+        spine.triggerBackflip(this, -1);
+      }
+      if (!(up && (left || right))) {
+        this.flipLatch = false;
+      }
+    } else {
+      this.flipLatch = false;
+    }
 
-    if (gameState.mouse.leftDown || gameState.touch.fire) {
-      this.tryFire();
+    const cx = this.x + this.w / 2;
+    const cy = this.y + this.h * 0.42;
+    this.aimAngle = Math.atan2(gameState.mouse.worldY - cy, gameState.mouse.worldX - cx);
+
+    if (!stunned && (gameState.mouse.leftDown || gameState.touch.fire)) {
+      const w = this.getActiveSFWeapon();
+      if (!w?.semiAuto) this.tryFire();
     }
 
     this.applyMovementAndPhysics(dt, moveX, jumpPressed, jetPressed);
@@ -801,14 +986,11 @@ class Ninja {
     if (reloadEl) reloadEl.classList.toggle('hidden', this.reloadTimer <= 0);
 
     const overlay = document.getElementById('damageOverlay');
-    if (overlay) {
-      overlay.classList.toggle('low-health-vignette', this.hp < 35 && this.alive);
-    }
+    if (overlay) overlay.classList.toggle('low-health-vignette', this.hp < 35 && this.alive);
   }
 
   applyMovementAndPhysics(dt, moveX, jumpPressed, jetPressed) {
-    if (this.invulnTimer > 0)
-      this.invulnTimer = Math.max(0, this.invulnTimer - dt);
+    if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     this.fireCooldown = Math.max(0, this.fireCooldown - dt);
     this.recoilOffset = Math.max(0, this.recoilOffset - 35 * dt);
 
@@ -825,8 +1007,12 @@ class Ninja {
       this.reloadTimer -= dt;
       if (this.reloadTimer <= 0) {
         this.reloadTimer = 0;
-        const w = WEAPONS[this.weaponIndex];
-        this.ammo[this.weaponIndex] = w.magSize;
+        const w = this.getActiveSFWeapon();
+        if (w.magSize !== Infinity) {
+          const idx = WEAPON_ORDER.indexOf(w.id);
+          const slot = idx >= 0 ? idx : this.weaponIndex;
+          this.ammo[slot] = w.magSize;
+        }
         if (this.isPlayer) updateWeaponHUD();
       }
     }
@@ -834,131 +1020,109 @@ class Ninja {
     if (this.burstQueue > 0) {
       this.burstTimer -= dt;
       if (this.burstTimer <= 0) {
-        this.fireSingleShot();
         this.burstQueue--;
-        this.burstTimer = WEAPONS[this.weaponIndex].burstDelay;
+        this.burstTimer = 0.08;
       }
     }
 
-    this.facing = Math.cos(this.aimAngle) >= 0 ? 1 : -1;
+    const jousting = (this.sfJoustTimer || 0) > 0;
+    const shieldDashing = (this.sfShieldTimer || 0) > 0;
+    const dashing = jousting || shieldDashing;
+    const charging = this.sfCharging && !dashing;
 
-    if (this.grounded) {
-      this.coyoteTimer = 0.1;
-    } else {
-      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    if (jousting) {
+      const spec = WEAPONS[this.sfWeaponId] || WEAPONS.spear;
+      const ang = this.sfJoustAngle || 0;
+      const spd = this.sfJoustSpeed || spec.speed || 2600;
+      this.vx = Math.cos(ang) * spd;
+      this.vy = Math.sin(ang) * spd;
+      this.facing = Math.cos(ang) >= 0 ? 1 : -1;
+    } else if (shieldDashing) {
+      const spec = WEAPONS[this.sfWeaponId] || WEAPONS.shield;
+      const ang = this.sfShieldAngle || 0;
+      const spd = spec.speed ?? 980;
+      this.vx = Math.cos(ang) * spd;
+      this.vy = Math.sin(ang) * spd * 0.25;
+      this.facing = Math.cos(ang) >= 0 ? 1 : -1;
     }
 
-    if (this.onWall !== 0) {
-      this.wallCoyoteTimer = 0.12;
-      this.lastWallDir = this.onWall;
-    } else {
-      this.wallCoyoteTimer = Math.max(0, this.wallCoyoteTimer - dt);
-    }
+    if (!dashing) {
+      this.facing = Math.cos(this.aimAngle) >= 0 ? 1 : -1;
 
-    const accel = this.grounded ? 3400 : 2200;
-    const maxSpeed = 490;
-    if (Math.abs(moveX) > 0.05) {
-      this.vx += moveX * accel * dt;
-      if (
-        Math.abs(this.vx) > maxSpeed &&
-        Math.sign(this.vx) === Math.sign(moveX)
-      ) {
-        this.vx += (Math.sign(moveX) * maxSpeed - this.vx) * 8 * dt;
+      if (this.grounded) this.coyoteTimer = 0.1;
+      else this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+
+      if (this.onWall !== 0) {
+        this.wallCoyoteTimer = 0.12;
+        this.lastWallDir = this.onWall;
+      } else {
+        this.wallCoyoteTimer = Math.max(0, this.wallCoyoteTimer - dt);
       }
-    } else {
-      const damping = this.grounded ? 0.0006 : 0.16;
-      this.vx *= Math.pow(damping, dt);
-    }
 
-    if (jumpPressed) {
-      if (this.coyoteTimer > 0) {
-        this.vy = -660;
-        this.grounded = false;
-        this.coyoteTimer = 0;
-        sfx.playJump();
-        for (let i = 0; i < 6; i++) {
-          spawnParticle(
-            this.x + this.w / 2,
-            this.y + this.h,
-            (Math.random() - 0.5) * 180,
-            -40 - Math.random() * 80,
-            '#94a3b8',
-            0.25,
-            3.5
-          );
+      const stunned = (this.stunTimer || 0) > 0;
+      const accel = stunned ? 0 : charging ? 1050 : this.prone ? 1500 : this.grounded ? 3400 : 2200;
+      const maxSpeed = charging ? 140 : this.prone ? 185 : 490;
+
+      if (Math.abs(moveX) > 0.05) {
+        this.vx += moveX * accel * dt;
+        if (Math.abs(this.vx) > maxSpeed && Math.sign(this.vx) === Math.sign(moveX)) {
+          this.vx += (Math.sign(moveX) * maxSpeed - this.vx) * 8 * dt;
         }
-      } else if (this.wallCoyoteTimer > 0 && this.lastWallDir !== 0) {
-        this.vy = -620;
-        this.vx = -this.lastWallDir * 540;
-        this.wallCoyoteTimer = 0;
-        sfx.playJump();
-        for (let i = 0; i < 7; i++) {
-          spawnParticle(
-            this.lastWallDir === 1 ? this.x + this.w : this.x,
-            this.y + this.h * 0.5,
-            -this.lastWallDir * (120 + Math.random() * 160),
-            (Math.random() - 0.5) * 180,
-            '#38bdf8',
-            0.25,
-            3.5
-          );
+      } else {
+        const damping = this.grounded ? 0.0006 : 0.16;
+        this.vx *= Math.pow(damping, dt);
+      }
+
+      if (jumpPressed && !this.prone && !charging) {
+        if (this.coyoteTimer > 0) {
+          this.vy = -660;
+          this.grounded = false;
+          this.coyoteTimer = 0;
+          sfx.playJump();
+        } else if (this.wallCoyoteTimer > 0 && this.lastWallDir !== 0) {
+          this.vy = -620;
+          this.vx = -this.lastWallDir * 540;
+          this.wallCoyoteTimer = 0;
+          sfx.playJump();
         }
       }
-    }
 
-    this.jetActive = jetPressed && this.fuel > 0;
-    if (this.jetActive) {
-      this.vy -= 2550 * dt;
-      this.vy = Math.max(-680, this.vy);
-      this.fuel = Math.max(0, this.fuel - 36 * dt);
-      if (Math.random() < 0.85) {
-        spawnParticle(
-          this.x + this.w / 2 - this.facing * 6,
-          this.y + this.h - 10,
-          -this.facing * 50 + (Math.random() - 0.5) * 110 - this.vx * 0.15,
-          210 + Math.random() * 140,
-          Math.random() > 0.35 ? '#38bdf8' : '#f97316',
-          0.22,
-          4.5
-        );
+      this.jetActive = jetPressed && this.fuel > 0 && !this.prone && !charging;
+      if (this.jetActive) {
+        this.vy -= 2550 * dt;
+        this.vy = Math.max(-680, this.vy);
+        this.fuel = Math.max(0, this.fuel - 36 * dt);
+        if (Math.random() < 0.85) {
+          spawnParticle(
+            this.x + this.w / 2 - this.facing * 6,
+            this.y + this.h - 10,
+            -this.facing * 50 + (Math.random() - 0.5) * 110 - this.vx * 0.15,
+            210 + Math.random() * 140,
+            Math.random() > 0.35 ? '#c084fc' : '#fb923c',
+            0.22, 4.5
+          );
+        }
+      } else {
+        const regenRate = this.grounded ? 48 : 16;
+        this.fuel = Math.min(this.maxFuel, this.fuel + regenRate * dt);
+      }
+
+      this.vy += ARENA.gravity * dt;
+
+      if (this.onWall !== 0 && !this.grounded && this.vy > 150 && !this.jetActive) {
+        this.vy = 150;
       }
     } else {
-      const regenRate = this.grounded ? 48 : 16;
-      this.fuel = Math.min(this.maxFuel, this.fuel + regenRate * dt);
-    }
-
-    this.vy += ARENA.gravity * dt;
-    if (
-      this.onWall !== 0 &&
-      !this.grounded &&
-      this.vy > 150 &&
-      !this.jetActive
-    ) {
-      this.vy = 150;
-      if (Math.random() < 0.3) {
-        spawnParticle(
-          this.onWall === 1 ? this.x + this.w : this.x,
-          this.y + this.h * 0.6,
-          (Math.random() - 0.5) * 60,
-          -40,
-          '#64748b',
-          0.2,
-          3
-        );
-      }
+      this.jetActive = false;
     }
 
     this.x += this.vx * dt;
     this.onWall = 0;
     for (const p of PLATFORMS) {
+      if (p.alive === false) continue;
       if (aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) {
-        if (this.vx > 0) {
-          this.x = p.x - this.w;
-          this.onWall = 1;
-        } else if (this.vx < 0) {
-          this.x = p.x + p.w;
-          this.onWall = -1;
-        }
+        if (this.vx > 0) { this.x = p.x - this.w; this.onWall = 1; }
+        else if (this.vx < 0) { this.x = p.x + p.w; this.onWall = -1; }
         this.vx = 0;
       }
     }
@@ -966,13 +1130,10 @@ class Ninja {
     this.y += this.vy * dt;
     this.grounded = false;
     for (const p of PLATFORMS) {
+      if (p.alive === false) continue;
       if (aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) {
-        if (this.vy > 0) {
-          this.y = p.y - this.h;
-          this.grounded = true;
-        } else if (this.vy < 0) {
-          this.y = p.y + p.h;
-        }
+        if (this.vy > 0) { this.y = p.y - this.h; this.grounded = true; }
+        else if (this.vy < 0) { this.y = p.y + p.h; }
         this.vy = 0;
       }
     }
@@ -986,15 +1147,17 @@ class Ninja {
 
     const anchorX = this.x + this.w / 2 - this.facing * 5;
     const anchorY = this.y + 15;
-    this.scarfNodes[0].x = anchorX;
-    this.scarfNodes[0].y = anchorY;
-    for (let i = 1; i < this.scarfNodes.length; i++) {
-      const prev = this.scarfNodes[i - 1];
-      const curr = this.scarfNodes[i];
-      const windX = -this.facing * 9 - this.vx * 0.015;
-      const waveY = Math.sin(performance.now() * 0.012 + i * 0.8) * 2.2 + 2.5;
-      curr.x += (prev.x + windX - curr.x) * Math.min(1, 22 * dt);
-      curr.y += (prev.y + waveY - curr.y) * Math.min(1, 22 * dt);
+    if (this.scarfNodes[0]) {
+      this.scarfNodes[0].x = anchorX;
+      this.scarfNodes[0].y = anchorY;
+      for (let i = 1; i < this.scarfNodes.length; i++) {
+        const prev = this.scarfNodes[i - 1];
+        const curr = this.scarfNodes[i];
+        const windX = -this.facing * 9 - this.vx * 0.015;
+        const waveY = Math.sin(performance.now() * 0.012 + i * 0.8) * 2.2 + 2.5;
+        curr.x += (prev.x + windX - curr.x) * Math.min(1, 22 * dt);
+        curr.y += (prev.y + waveY - curr.y) * Math.min(1, 22 * dt);
+      }
     }
   }
 
@@ -1006,6 +1169,46 @@ class Ninja {
     }
     if (this.isPlayer) this.updatePlayer(dt);
     else this.updateAI(dt);
+    this.updateCharge(dt);
+  }
+}
+
+function explodeFirework(p) {
+  const radius = p.radius || 135;
+  sfx.playFirework?.();
+  gameState.camera.shake = Math.max(gameState.camera.shake, 10);
+
+  for (let i = 0; i < 42; i++) {
+    const ang = Math.random() * Math.PI * 2;
+    const spd = 100 + Math.random() * 520;
+    spawnParticle(
+      p.x, p.y,
+      Math.cos(ang) * spd,
+      Math.sin(ang) * spd - 60,
+      ['#ff7a3d', '#facc15', '#f43f5e', '#c084fc'][i % 4],
+      0.45 + Math.random() * 0.3,
+      5 + Math.random() * 5
+    );
+  }
+
+  spine.damageCratesAt(p.x, p.y, radius, 70, p.ownerId, 620);
+
+  for (const ent of gameState.entities) {
+    if (!ent.alive) continue;
+    const cx = ent.x + ent.w / 2;
+    const cy = ent.y + ent.h / 2;
+    const dist = Math.hypot(cx - p.x, cy - p.y);
+    if (dist < radius) {
+      const falloff = 1 - dist / radius;
+      const dmg = Math.round((p.damage || 46) * falloff);
+      const pushAng = Math.atan2(cy - p.y, cx - p.x);
+      ent.vx += Math.cos(pushAng) * 520 * falloff;
+      ent.vy += Math.sin(pushAng) * 520 * falloff - 160 * falloff;
+      if (dmg > 4) {
+        ent.takeDamage(dmg, p.ownerId);
+        addFloatingText(cx, ent.y - 10, `-${dmg}`, '#fb923c');
+      }
+    }
   }
 }
 
@@ -1016,8 +1219,7 @@ function explodeGrenade(g) {
     const ang = Math.random() * Math.PI * 2;
     const spd = 120 + Math.random() * 520;
     spawnParticle(
-      g.x,
-      g.y,
+      g.x, g.y,
       Math.cos(ang) * spd,
       Math.sin(ang) * spd - 80,
       i % 2 === 0 ? '#f97316' : '#facc15',
@@ -1027,6 +1229,8 @@ function explodeGrenade(g) {
   }
 
   const blastRadius = 175;
+  spine.damageCratesAt(g.x, g.y, blastRadius, 90, g.ownerId, 720);
+
   for (const ent of gameState.entities) {
     if (!ent.alive) continue;
     const cx = ent.x + ent.w / 2;
@@ -1047,6 +1251,8 @@ function explodeGrenade(g) {
 }
 
 function updateCombatAndWorld(dt) {
+  updateCrates(PLATFORMS, dt);
+
   for (const pk of PICKUPS) {
     if (!pk.active) {
       pk.respawnTimer -= dt;
@@ -1055,111 +1261,35 @@ function updateCombatAndWorld(dt) {
     }
     for (const ent of gameState.entities) {
       if (!ent.alive) continue;
-      if (
-        aabbOverlap(ent.x, ent.y, ent.w, ent.h, pk.x - 16, pk.y - 16, 32, 32)
-      ) {
+      if (aabbOverlap(ent.x, ent.y, ent.w, ent.h, pk.x - 16, pk.y - 16, 32, 32)) {
         if (pk.type === 'health' && ent.hp < ent.maxHp) {
           ent.hp = Math.min(ent.maxHp, ent.hp + 45);
           pk.active = false;
           pk.respawnTimer = 12;
-          if (ent.isPlayer && typeof sfx.playPickup === 'function') sfx.playPickup();
+          if (ent.isPlayer) sfx.playPickup?.();
           addFloatingText(ent.x + ent.w / 2, ent.y - 12, '+45 HP', '#34d399');
         } else if (pk.type === 'fuel' && ent.fuel < ent.maxFuel) {
           ent.fuel = ent.maxFuel;
           ent.grenades = Math.min(3, ent.grenades + 1);
           pk.active = false;
           pk.respawnTimer = 10;
-          if (ent.isPlayer && typeof sfx.playPickup === 'function') {
-            sfx.playPickup();
+          if (ent.isPlayer) {
+            sfx.playPickup?.();
             updateWeaponHUD();
           }
-          addFloatingText(
-            ent.x + ent.w / 2,
-            ent.y - 12,
-            'FULL THRUST',
-            '#38bdf8'
-          );
+          addFloatingText(ent.x + ent.w / 2, ent.y - 12, 'FULL THRUST', '#c084fc');
         }
       }
     }
   }
 
-  for (let i = gameState.projectiles.length - 1; i >= 0; i--) {
-    const p = gameState.projectiles[i];
-    p.prevX = p.x;
-    p.prevY = p.y;
-    p.vy += p.gravity * dt;
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.rot += 18 * dt;
-    p.life -= dt;
-
-    let hit = false;
-    for (const plat of PLATFORMS) {
-      if (
-        p.x >= plat.x &&
-        p.x <= plat.x + plat.w &&
-        p.y >= plat.y &&
-        p.y <= plat.y + plat.h
-      ) {
-        hit = true;
-        for (let k = 0; k < 5; k++) {
-          spawnParticle(
-            p.x,
-            p.y,
-            (Math.random() - 0.5) * 200,
-            (Math.random() - 0.5) * 200,
-            p.color,
-            0.2,
-            3
-          );
-        }
-        break;
-      }
-    }
-
-    if (!hit) {
-      for (const ent of gameState.entities) {
-        if (!ent.alive || ent.id === p.ownerId) continue;
-        if (
-          p.x >= ent.x - 4 &&
-          p.x <= ent.x + ent.w + 4 &&
-          p.y >= ent.y &&
-          p.y <= ent.y + ent.h
-        ) {
-          hit = true;
-          const isHeadshot = p.y < ent.y + 18;
-          const finalDmg = isHeadshot ? Math.round(p.damage * 1.45) : p.damage;
-          ent.takeDamage(finalDmg, p.ownerId);
-          ent.vx += Math.sign(p.vx) * 90;
-          const shooter = gameState.entities.find((e) => e.id === p.ownerId);
-          if (shooter && shooter.isPlayer) sfx.playHit();
-          addFloatingText(
-            ent.x + ent.w / 2,
-            ent.y - 8,
-            isHeadshot ? `CRIT ${finalDmg}!` : `-${finalDmg}`,
-            isHeadshot ? '#f43f5e' : '#facc15'
-          );
-          for (let k = 0; k < 8; k++) {
-            spawnParticle(
-              p.x,
-              p.y,
-              (Math.random() - 0.5) * 260,
-              (Math.random() - 0.5) * 260,
-              '#ef4444',
-              0.28,
-              3.5
-            );
-          }
-          break;
-        }
-      }
-    }
-
-    if (hit || p.life <= 0) {
-      gameState.projectiles.splice(i, 1);
-    }
-  }
+  updateProjectiles(gameState.projectiles, dt, PLATFORMS, gameState.entities, {
+    damageCrate,
+    explodeFirework,
+    spawnParticle,
+    sfx,
+    addFloatingText,
+  });
 
   for (let i = gameState.grenades.length - 1; i >= 0; i--) {
     const g = gameState.grenades[i];
@@ -1169,18 +1299,8 @@ function updateCombatAndWorld(dt) {
 
     g.x += g.vx * dt;
     for (const p of PLATFORMS) {
-      if (
-        aabbOverlap(
-          g.x - g.radius,
-          g.y - g.radius,
-          g.radius * 2,
-          g.radius * 2,
-          p.x,
-          p.y,
-          p.w,
-          p.h
-        )
-      ) {
+      if (p.alive === false) continue;
+      if (aabbOverlap(g.x - g.radius, g.y - g.radius, g.radius * 2, g.radius * 2, p.x, p.y, p.w, p.h)) {
         g.x -= g.vx * dt;
         g.vx *= -0.58;
       }
@@ -1188,18 +1308,8 @@ function updateCombatAndWorld(dt) {
 
     g.y += g.vy * dt;
     for (const p of PLATFORMS) {
-      if (
-        aabbOverlap(
-          g.x - g.radius,
-          g.y - g.radius,
-          g.radius * 2,
-          g.radius * 2,
-          p.x,
-          p.y,
-          p.w,
-          p.h
-        )
-      ) {
+      if (p.alive === false) continue;
+      if (aabbOverlap(g.x - g.radius, g.y - g.radius, g.radius * 2, g.radius * 2, p.x, p.y, p.w, p.h)) {
         g.y -= g.vy * dt;
         g.vy *= -0.52;
         g.vx *= 0.82;
@@ -1207,15 +1317,7 @@ function updateCombatAndWorld(dt) {
     }
 
     if (Math.random() < 0.5) {
-      spawnParticle(
-        g.x,
-        g.y,
-        (Math.random() - 0.5) * 40,
-        -30,
-        '#f59e0b',
-        0.22,
-        3
-      );
+      spawnParticle(g.x, g.y, (Math.random() - 0.5) * 40, -30, '#f59e0b', 0.22, 3);
     }
 
     if (g.fuse <= 0) {
@@ -1240,12 +1342,8 @@ function updateCombatAndWorld(dt) {
     r.x += r.vx * dt;
     r.y += r.vy * dt;
     for (const p of PLATFORMS) {
-      if (
-        r.x + r.r > p.x &&
-        r.x - r.r < p.x + p.w &&
-        r.y + r.r > p.y &&
-        r.y - r.r < p.y + p.h
-      ) {
+      if (p.alive === false) continue;
+      if (r.x + r.r > p.x && r.x - r.r < p.x + p.w && r.y + r.r > p.y && r.y - r.r < p.y + p.h) {
         r.y = p.y - r.r;
         r.vy *= -0.4;
         r.vx *= 0.75;
@@ -1266,16 +1364,53 @@ function updateCombatAndWorld(dt) {
 function updateWeaponHUD() {
   const player = gameState.entities[0];
   if (!player) return;
-  for (let i = 0; i < 3; i++) {
+
+  const l = player.sfLoadout || loadStoneFlowerLoadout();
+  const slotWeapons = [
+    WEAPONS[l.primary] || WEAPONS.shuriken,
+    WEAPONS[l.secondary] || WEAPONS.sniper,
+    WEAPONS[l.special] || WEAPONS.firework,
+    WEAPONS.unarmed,
+  ];
+
+  for (let i = 0; i < 4; i++) {
     const el = document.getElementById(`slot-${i}`);
-    if (el) el.classList.toggle('active', player.weaponIndex === i);
+    if (el) el.classList.toggle('active', player.sfWeaponId === slotWeapons[i]?.id);
   }
-  const ammo1 = document.getElementById('ammo-1');
-  const ammo2 = document.getElementById('ammo-2');
+
+  const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+  setTxt('slotName0', slotWeapons[0].name);
+  setTxt('slotSub0', slotWeapons[0].kind);
+  setTxt('slotName1', slotWeapons[1].name);
+  setTxt('slotSub1', slotWeapons[1].kind);
+  setTxt('slotName2', slotWeapons[2].name);
+  setTxt('slotSub2', slotWeapons[2].kind);
+
+  const activeW = player.getActiveSFWeapon();
+  if (activeW.magSize !== Infinity) {
+    const idx = WEAPON_ORDER.indexOf(activeW.id);
+    const slot = idx >= 0 ? idx : player.weaponIndex;
+    setTxt('ammo-0', `${player.ammo[slot] ?? activeW.magSize}/${activeW.magSize}`);
+  } else {
+    setTxt('ammo-0', activeW.kind === 'joust' ? 'CHARGE' : '∞');
+  }
+
+  const secW = WEAPONS[l.secondary];
+  if (secW && secW.magSize !== Infinity) {
+    const idx2 = WEAPON_ORDER.indexOf(secW.id);
+    setTxt('ammo-1', `${player.ammo[idx2] ?? secW.magSize}/${secW.magSize}`);
+  } else {
+    setTxt('ammo-1', '∞');
+  }
+
   const gren = document.getElementById('hudGrenades');
-  if (ammo1) ammo1.textContent = `${player.ammo[1]}/30`;
-  if (ammo2) ammo2.textContent = `${player.ammo[2]}/5`;
   if (gren) gren.textContent = `${player.grenades}`;
+
+  document.querySelectorAll('#allWeaponStrip [data-qw]').forEach((b) => {
+    const active = b.dataset.qw === player.sfWeaponId;
+    b.classList.toggle('bg-purple-600/50', active);
+    b.classList.toggle('border-purple-300', active);
+  });
 }
 
 function updateScoreHUD() {
@@ -1287,30 +1422,41 @@ function updateScoreHUD() {
   if (streakEl) streakEl.textContent = String(gameState.streak);
 }
 
+function updateDevToolbarUI() {
+  const spritesBtn = document.getElementById('tbSprites');
+  if (spritesBtn) {
+    spritesBtn.textContent = `Sprites: ${DEV.useSprites ? 'ON' : 'OFF'} (V)`;
+    spritesBtn.classList.toggle('on', Boolean(DEV.useSprites));
+  }
+  const hitBtn = document.getElementById('tbHitboxes');
+  if (hitBtn) hitBtn.classList.toggle('on', Boolean(DEV.showHitboxes));
+
+  const botsBtn = document.getElementById('tbBots');
+  if (botsBtn) {
+    botsBtn.textContent = `Bots: ${DEV.bots ? 'ON' : 'OFF'} (F3)`;
+    botsBtn.classList.toggle('on', Boolean(DEV.bots));
+  }
+  const timeBtn = document.getElementById('tbTime');
+  if (timeBtn) timeBtn.textContent = `Time: ${(DEV.timeScale ?? 1).toFixed(1)}x`;
+}
+
 function flashDamageOverlay() {
   const el = document.getElementById('damageOverlay');
   if (!el) return;
   el.style.boxShadow = 'inset 0 0 85px rgba(244, 63, 94, 0.65)';
   el.style.opacity = '1';
-  setTimeout(() => {
-    el.style.opacity = '0';
-  }, 180);
+  setTimeout(() => { el.style.opacity = '0'; }, 180);
 }
 
 function addKillFeed(killer, victim, killerIsPlayer, victimIsPlayer) {
   const feed = document.getElementById('killFeed');
   if (!feed) return;
   const row = document.createElement('div');
-  row.className =
-    'tactical-panel px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-2 border border-slate-700/80';
+  row.className = 'tactical-panel px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-2 border border-slate-700/80';
   row.innerHTML = `
-    <span class="${
-      killerIsPlayer ? 'text-sky-400' : 'text-slate-200'
-    }">${killer}</span>
+    <span class="${killerIsPlayer ? 'text-purple-300' : 'text-slate-200'}">${killer}</span>
     <span class="text-rose-400">⚔</span>
-    <span class="${
-      victimIsPlayer ? 'text-rose-400' : 'text-slate-300'
-    }">${victim}</span>
+    <span class="${victimIsPlayer ? 'text-rose-400' : 'text-slate-300'}">${victim}</span>
   `;
   feed.prepend(row);
   while (feed.children.length > 4) feed.lastChild.remove();
@@ -1318,6 +1464,8 @@ function addKillFeed(killer, victim, killerIsPlayer, victimIsPlayer) {
 }
 
 function initMatch() {
+  initCrates(PLATFORMS);
+
   gameState.entities = [];
   gameState.projectiles = [];
   gameState.grenades = [];
@@ -1328,24 +1476,27 @@ function initMatch() {
   gameState.deaths = 0;
   gameState.streak = 0;
 
-  const player = new Ninja(
-    'player',
-    gameState.playerName,
-    gameState.playerColor,
-    true
-  );
+  const player = new Ninja('player', gameState.playerName, gameState.playerColor, true);
+  player.maxHp = 100;
+  player.hp = 100;
+  spine.attachNinja(player);
   gameState.entities.push(player);
 
   if (botsEnabled()) {
     const botProfiles = [
+      { name: 'Favian', color: '#f59e0b' },
+      { name: 'Abella', color: '#c084fc' },
+      { name: 'Ernest', color: '#10b981' },
       { name: 'Kurogane', color: '#f43f5e' },
-      { name: 'Viper-X', color: '#10b981' },
-      { name: 'ZeroPulse', color: '#f59e0b' },
-      { name: 'NyxBlade', color: '#a855f7' },
-      { name: 'Ronin-7', color: '#fb7185' },
+      { name: 'ZeroPulse', color: '#38bdf8' },
     ];
     botProfiles.forEach((b, idx) => {
-      gameState.entities.push(new Ninja(`bot-${idx}`, b.name, b.color, false));
+      const bot = new Ninja(`bot-${idx}`, b.name, b.color, false);
+      const cfg = DIFFICULTY_CONFIG[gameState.difficulty] || DIFFICULTY_CONFIG.medium;
+      bot.maxHp = cfg.hp;
+      bot.hp = cfg.hp;
+      spine.attachNinja(bot);
+      gameState.entities.push(bot);
     });
   }
 
@@ -1353,12 +1504,14 @@ function initMatch() {
   gameState.camera.y = player.y + player.h / 2;
   updateScoreHUD();
   updateWeaponHUD();
+  updateDevToolbarUI();
 }
 
-function enterArenaUI() {
+function enterArenaUI(noBots = false) {
   const nameVal = document.getElementById('playerNameInput')?.value.trim();
-  gameState.playerName = nameVal || 'ShadowBlade';
+  gameState.playerName = nameVal || 'Olive';
   gameState.started = true;
+  if (noBots) DEV.bots = false;
 
   sfx.init();
   initMatch();
@@ -1370,7 +1523,324 @@ function enterArenaUI() {
   refreshTouchVisibility();
 }
 
-// Color swatch selection on Start Screen
+// ---------------- INVENTORY / WEAPON SELECT (I) ----------------
+const invModal = document.getElementById('inventoryModal');
+let invSlotTab = 'primary';
+
+function openInventory() {
+  invModal?.classList.remove('hidden');
+  invModal?.classList.add('flex');
+  renderInventory();
+}
+
+function closeInventory() {
+  invModal?.classList.add('hidden');
+  invModal?.classList.remove('flex');
+}
+
+function renderInventory() {
+  const l = loadStoneFlowerLoadout();
+  const equippedEl = document.getElementById('invEquipped');
+  if (equippedEl) {
+    const items = [
+      { label: '[1] Primary', w: WEAPONS[l.primary] || WEAPONS.shuriken },
+      { label: '[2] Secondary', w: WEAPONS[l.secondary] || WEAPONS.sniper },
+      { label: '[3] Special', w: WEAPONS[l.special] || WEAPONS.firework },
+      { label: '[4] Unarmed', w: WEAPONS.unarmed },
+    ];
+    equippedEl.innerHTML = items
+      .map(
+        (it) => `
+      <div class="tactical-panel rounded-xl p-3 border ${it.w ? 'border-purple-400/50' : 'border-slate-700'}">
+        <div class="text-[10px] uppercase text-purple-300 font-bold">${it.label}</div>
+        <div class="text-sm font-bold text-white mt-0.5">${it.w?.name || 'None'}</div>
+        <div class="text-[11px] mono text-slate-400">${it.w?.kind || ''} • dmg ${it.w?.damage ?? '-'}</div>
+      </div>
+    `
+      )
+      .join('');
+  }
+
+  document.querySelectorAll('#invTabs .sf-drawer-tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.slot === invSlotTab);
+  });
+
+  const grid = document.getElementById('invWeaponGrid');
+  if (!grid) return;
+
+  const all = Object.values(WEAPONS);
+  let list;
+  if (invSlotTab === 'all') {
+    list = WEAPON_ORDER.map((id) => WEAPONS[id]).filter(Boolean);
+  } else if (invSlotTab === 'special') {
+    list = all.filter((w) => ['spear', 'bell', 'firework', 'unarmed', 'shield'].includes(w.id) || w.kind === 'joust' || w.kind === 'shield');
+  } else {
+    list = all.filter((w) => w.slot === invSlotTab || w.slot === 'both');
+  }
+
+  grid.innerHTML = list
+    .map(
+      (w) => `
+      <button data-equip="${w.id}" class="text-left p-3.5 rounded-xl border border-slate-700 hover:border-purple-400 bg-slate-900/75 cursor-pointer transition">
+        <div class="flex justify-between items-center">
+          <span class="font-bold text-white text-sm">${w.name}</span>
+          <span class="text-[10px] px-2 py-0.5 rounded bg-purple-500/20 border border-purple-400/40 text-purple-200 uppercase">${w.kind}</span>
+        </div>
+        <div class="text-[11px] mono text-slate-300 mt-2 space-y-0.5">
+          <div>DMG: <b class="text-amber-300">${w.damage ?? '-'}</b> • RATE: <b class="text-cyan-300">${w.fireRate ?? w.cooldown}s</b></div>
+          <div>MAG: <b>${w.magSize === Infinity ? '∞' : w.magSize}</b> • SPD: <b>${w.speed ?? '-'}</b></div>
+          <div>RICOCHETS: <b class="text-yellow-300">${w.ricochets ?? 0}</b>${w.chargeMax ? ` • CHARGE: <b>${w.chargeMin}-${w.chargeMax}s</b>` : ''}${w.dur ? ` • DUR: <b>${w.dur}s</b>` : ''}${w.stun ? ` • STUN: <b>${w.stun}s</b>` : ''}${w.semiAuto ? ' • SEMI-AUTO' : ''}</div>
+        </div>
+      </button>
+    `
+    )
+    .join('');
+
+  grid.querySelectorAll('[data-equip]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.equip;
+      const cur = loadStoneFlowerLoadout();
+      const next = { ...cur };
+      if (invSlotTab === 'primary') next.primary = id;
+      else if (invSlotTab === 'secondary') next.secondary = id;
+      else if (invSlotTab === 'special') next.special = id;
+      else {
+        const w = WEAPONS[id];
+        if (w?.slot === 'primary') next.primary = id;
+        else if (w?.slot === 'secondary') next.secondary = id;
+        else next.special = id;
+      }
+      saveStoneFlowerLoadout(next);
+      const p = gameState.entities[0];
+      if (p) {
+        p.sfLoadout = next;
+        p.sfWeaponId = id;
+        const idx = WEAPON_ORDER.indexOf(id);
+        if (idx >= 0) p.weaponIndex = idx;
+      }
+      updateWeaponHUD();
+      renderInventory();
+    });
+  });
+}
+
+document.querySelectorAll('#invTabs .sf-drawer-tab').forEach((b) => {
+  b.addEventListener('click', () => {
+    invSlotTab = b.dataset.slot;
+    renderInventory();
+  });
+});
+document.getElementById('closeInvBtn')?.addEventListener('click', closeInventory);
+document.getElementById('invOpenLabBtn')?.addEventListener('click', () => {
+  closeInventory();
+  const dp = spine.getDevPanel();
+  if (dp?.el) {
+    dp.el.style.display = 'block';
+    dp.build?.();
+  }
+});
+
+// ---------------- CHARACTER / SPRITE DEV DRAWER (P) ----------------
+const drawer = document.getElementById('sfDrawer');
+const drawerBody = document.getElementById('drawerBody');
+let drawerTab = 'character';
+
+function openDrawer(tab = 'character') {
+  drawerTab = tab;
+  drawer?.classList.remove('hidden');
+  drawer?.classList.add('flex');
+  document.querySelectorAll('.sf-drawer-tab[data-drawer]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.drawer === tab);
+  });
+  renderDrawer();
+}
+
+function closeDrawer() {
+  drawer?.classList.add('hidden');
+  drawer?.classList.remove('flex');
+}
+
+function renderDrawer() {
+  if (!drawerBody) return;
+  const p = gameState.entities[0];
+
+  if (drawerTab === 'character') {
+    drawerBody.innerHTML = `
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="bg-slate-900/70 p-4 rounded-xl border border-slate-800 space-y-3">
+          <div class="text-xs font-bold uppercase text-purple-300">Sprite Toggle</div>
+          <label class="flex items-center justify-between bg-slate-950 p-2.5 rounded-lg border border-slate-700">
+            <span class="text-xs font-bold text-white">Use Olive Sprites (DEV.useSprites)</span>
+            <input id="chkUseSprites" type="checkbox" ${DEV.useSprites ? 'checked' : ''}>
+          </label>
+          <div class="text-[11px] text-slate-400">
+            OFF uses the procedural stick ninja fallback. Turn ON when testing Olive sheets.
+          </div>
+
+          <div class="text-xs font-bold uppercase text-purple-300 pt-2 border-t border-slate-800">Render Mode (when Sprites ON)</div>
+          <div class="grid grid-cols-3 gap-2">
+            ${['hybrid', 'sprite', 'procedural'].map((m) => `
+              <button data-cmode="${m}" class="py-2 px-2 rounded-lg border text-xs font-bold uppercase cursor-pointer ${
+                gameState.characterMode === m
+                  ? 'border-purple-400 bg-purple-500/25 text-white'
+                  : 'border-slate-700 bg-slate-950 text-slate-300'
+              }">${m === 'hybrid' ? 'Hybrid' : m === 'sprite' ? 'Sprite' : 'Procedural'}</button>
+            `).join('')}
+          </div>
+
+          <div class="border-t border-slate-800 pt-3 space-y-2">
+            <div class="text-xs font-bold uppercase text-purple-300">Upload Olive Sheets</div>
+            <label class="block text-xs text-slate-300">Walk Sheet (5x3, 14 frames):
+              <input id="uploadWalk" type="file" accept="image/*" class="mt-1 block w-full text-xs">
+            </label>
+            <label class="block text-xs text-slate-300">Idle Sheet (5x5, 23 frames):
+              <input id="uploadIdle" type="file" accept="image/*" class="mt-1 block w-full text-xs">
+            </label>
+            <div class="text-[11px] text-slate-400">
+              Walk: <b class="${OliveAssets.walk ? 'text-emerald-400' : 'text-rose-400'}">${OliveAssets.walk ? 'LOADED' : 'MISSING'}</b> •
+              Idle: <b class="${OliveAssets.idle ? 'text-emerald-400' : 'text-rose-400'}">${OliveAssets.idle ? 'LOADED' : 'MISSING'}</b>
+            </div>
+          </div>
+
+          <div class="border-t border-slate-800 pt-3 space-y-2">
+            <label class="block text-xs text-slate-300">Sprite Size: <span id="valScale">${OliveAssets.scale.toFixed(2)}</span>
+              <input id="sprScale" type="range" min="0.6" max="1.8" step="0.05" value="${OliveAssets.scale}" class="w-full">
+            </label>
+            <label class="block text-xs text-slate-300">Aim Tilt: <span id="valTilt">${OliveAssets.tiltStrength.toFixed(2)}</span>
+              <input id="sprTilt" type="range" min="0" max="0.6" step="0.05" value="${OliveAssets.tiltStrength}" class="w-full">
+            </label>
+            <label class="block text-xs text-slate-300">Walk FPS: <span id="valWalkFps">${OliveAssets.walkSheet.fps}</span>
+              <input id="walkFps" type="range" min="4" max="24" step="1" value="${OliveAssets.walkSheet.fps}" class="w-full">
+            </label>
+            <label class="block text-xs text-slate-300">Idle FPS: <span id="valIdleFps">${OliveAssets.idleSheet.fps}</span>
+              <input id="idleFps" type="range" min="2" max="18" step="1" value="${OliveAssets.idleSheet.fps}" class="w-full">
+            </label>
+          </div>
+        </div>
+
+        <div class="bg-slate-900/70 p-4 rounded-xl border border-slate-800 space-y-3">
+          <div class="text-xs font-bold uppercase text-purple-300">Callsign &amp; Accent</div>
+          <label class="block text-xs text-slate-400">Callsign
+            <input id="drawerName" type="text" value="${gameState.playerName}" maxlength="14"
+              class="w-full mt-1 bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white font-bold">
+          </label>
+          <div>
+            <div class="text-xs text-slate-400 mb-1">Accent Color</div>
+            <div class="flex gap-2 flex-wrap" id="drawerColors">
+              ${['#c084fc', '#38bdf8', '#f43f5e', '#10b981', '#f59e0b', '#fb7185'].map(c => `
+                <button data-c="${c}" class="w-8 h-8 rounded-lg cursor-pointer border-2 ${c === gameState.playerColor ? 'border-white' : 'border-transparent'}" style="background:${c}"></button>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    document.getElementById('chkUseSprites')?.addEventListener('change', (e) => {
+      DEV.useSprites = e.target.checked;
+      updateDevToolbarUI();
+    });
+
+    drawerBody.querySelectorAll('[data-cmode]').forEach((b) => {
+      b.addEventListener('click', () => {
+        gameState.characterMode = b.dataset.cmode;
+        renderDrawer();
+      });
+    });
+
+    document.getElementById('uploadWalk')?.addEventListener('change', async (e) => {
+      await OliveAssets.loadFromFile('walk', e.target.files?.[0]);
+      renderDrawer();
+    });
+    document.getElementById('uploadIdle')?.addEventListener('change', async (e) => {
+      await OliveAssets.loadFromFile('idle', e.target.files?.[0]);
+      renderDrawer();
+    });
+
+    document.getElementById('sprScale')?.addEventListener('input', (e) => {
+      OliveAssets.scale = parseFloat(e.target.value);
+      const el = document.getElementById('valScale');
+      if (el) el.textContent = OliveAssets.scale.toFixed(2);
+    });
+    document.getElementById('sprTilt')?.addEventListener('input', (e) => {
+      OliveAssets.tiltStrength = parseFloat(e.target.value);
+      const el = document.getElementById('valTilt');
+      if (el) el.textContent = OliveAssets.tiltStrength.toFixed(2);
+    });
+    document.getElementById('walkFps')?.addEventListener('input', (e) => {
+      OliveAssets.walkSheet.fps = parseInt(e.target.value, 10);
+      const el = document.getElementById('valWalkFps');
+      if (el) el.textContent = OliveAssets.walkSheet.fps;
+    });
+    document.getElementById('idleFps')?.addEventListener('input', (e) => {
+      OliveAssets.idleSheet.fps = parseInt(e.target.value, 10);
+      const el = document.getElementById('valIdleFps');
+      if (el) el.textContent = OliveAssets.idleSheet.fps;
+    });
+
+    document.getElementById('drawerName')?.addEventListener('input', (e) => {
+      gameState.playerName = e.target.value || 'Olive';
+      if (p) p.name = gameState.playerName;
+    });
+    drawerBody.querySelectorAll('[data-c]').forEach((b) => {
+      b.addEventListener('click', () => {
+        gameState.playerColor = b.dataset.c;
+        if (p) p.color = gameState.playerColor;
+        renderDrawer();
+      });
+    });
+  } else if (drawerTab === 'loadout') {
+    closeDrawer();
+    openInventory();
+  } else {
+    drawerBody.innerHTML = `
+      <div class="space-y-4">
+        <div class="text-xs text-slate-300">
+          Press <kbd class="px-1.5 bg-slate-800 rounded text-purple-300">\`</kbd> for the live Dev Panel to draw solids/crates on the 20px grid, erase, edit weapons live, or export/import arena JSON.
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="drawerResetArena" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Reset Dev Arena</button>
+          <button id="drawerExportArena" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Copy Arena JSON</button>
+          <button id="drawerSpawnCrate" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Spawn Crate Near Player</button>
+          <button id="drawerToggleBots" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Toggle Bots (now ${DEV.bots ? 'ON' : 'OFF'})</button>
+          <button id="drawerOpenDev" class="px-3 py-2 rounded-lg bg-purple-600/40 border border-purple-400 text-xs font-bold cursor-pointer">Open Live Dev Panel</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('drawerResetArena')?.addEventListener('click', () => {
+      applyArena(PLATFORMS, SPAWN_POINTS, DEV_ARENA);
+      initCrates(PLATFORMS);
+    });
+    document.getElementById('drawerExportArena')?.addEventListener('click', () => {
+      navigator.clipboard?.writeText(exportArena(PLATFORMS, SPAWN_POINTS));
+      addFloatingText(p?.x || 800, (p?.y || 600) - 20, 'ARENA JSON COPIED', '#c084fc');
+    });
+    document.getElementById('drawerSpawnCrate')?.addEventListener('click', () => {
+      const px = p ? p.x + 60 : 700;
+      const py = p ? p.y - 120 : 780;
+      PLATFORMS.push({ x: px, y: py, w: 40, h: 40, type: 'crate' });
+      initCrates(PLATFORMS);
+    });
+    document.getElementById('drawerToggleBots')?.addEventListener('click', () => {
+      DEV.bots = !DEV.bots;
+      initMatch();
+      renderDrawer();
+    });
+    document.getElementById('drawerOpenDev')?.addEventListener('click', () => {
+      const dp = spine.getDevPanel();
+      if (dp?.el) {
+        dp.el.style.display = 'block';
+        dp.build?.();
+      }
+    });
+  }
+}
+
+document.querySelectorAll('.sf-drawer-tab[data-drawer]').forEach((b) => {
+  b.addEventListener('click', () => openDrawer(b.dataset.drawer));
+});
+document.getElementById('closeDrawerBtn')?.addEventListener('click', closeDrawer);
+
 document.querySelectorAll('.color-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.color-btn').forEach((b) => {
@@ -1379,51 +1849,38 @@ document.querySelectorAll('.color-btn').forEach((btn) => {
     });
     btn.classList.remove('opacity-75');
     btn.classList.add('ring-2', 'ring-white', 'scale-110');
-    gameState.playerColor = btn.dataset.color || '#38bdf8';
+    gameState.playerColor = btn.dataset.color || '#c084fc';
   });
 });
 
-// Difficulty selection on Start Screen
-document.querySelectorAll('.diff-btn').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.diff-btn').forEach((b) => {
-      b.classList.remove(
-        'bg-sky-500/20',
-        'border-sky-400',
-        'text-white',
-        'ring-2',
-        'ring-sky-400/50'
-      );
-      b.classList.add('bg-slate-900/90', 'border-slate-700', 'text-slate-300');
-    });
-    btn.classList.remove(
-      'bg-slate-900/90',
-      'border-slate-700',
-      'text-slate-300'
-    );
-    btn.classList.add(
-      'bg-sky-500/20',
-      'border-sky-400',
-      'text-white',
-      'ring-2',
-      'ring-sky-400/50'
-    );
-    gameState.difficulty = btn.dataset.diff || 'medium';
-  });
-});
+document.getElementById('deployBtn')?.addEventListener('click', () => enterArenaUI(false));
+document.getElementById('devQuickBtn')?.addEventListener('click', () => enterArenaUI(true));
 
-// Deploy button
-document.getElementById('deployBtn')?.addEventListener('click', enterArenaUI);
-
-// HUD weapon slot clicks
-[0, 1, 2].forEach((idx) => {
+[0, 1, 2, 3].forEach((idx) => {
   const el = document.getElementById(`slot-${idx}`);
   if (el) {
     el.addEventListener('click', () => {
       const p = gameState.entities[0];
-      if (p) p.selectWeapon(idx);
+      if (!p) return;
+      const l = p.sfLoadout || loadStoneFlowerLoadout();
+      const map = { 0: l.primary, 1: l.secondary, 2: l.special || 'spear', 3: 'unarmed' };
+      const wid = map[idx];
+      p.sfWeaponId = wid;
+      p.weaponIndex = Math.max(0, WEAPON_ORDER.indexOf(wid));
+      updateWeaponHUD();
     });
   }
+});
+
+document.querySelectorAll('#allWeaponStrip [data-qw]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const p = gameState.entities[0];
+    if (!p) return;
+    const id = btn.dataset.qw;
+    p.sfWeaponId = id;
+    p.weaponIndex = Math.max(0, WEAPON_ORDER.indexOf(id));
+    updateWeaponHUD();
+  });
 });
 
 document.getElementById('btnGrenadeHud')?.addEventListener('click', () => {
@@ -1431,10 +1888,33 @@ document.getElementById('btnGrenadeHud')?.addEventListener('click', () => {
   if (p) p.throwGrenade();
 });
 
-// Keyboard & Mouse controls
+document.getElementById('tbDevPanel')?.addEventListener('click', () => {
+  spine.getDevPanel()?.toggle?.();
+});
+document.getElementById('tbSprites')?.addEventListener('click', () => {
+  DEV.useSprites = !DEV.useSprites;
+  updateDevToolbarUI();
+});
+document.getElementById('tbHitboxes')?.addEventListener('click', () => {
+  DEV.showHitboxes = !DEV.showHitboxes;
+  updateDevToolbarUI();
+});
+document.getElementById('tbBots')?.addEventListener('click', () => {
+  DEV.bots = !DEV.bots;
+  initMatch();
+});
+document.getElementById('tbInventory')?.addEventListener('click', () => {
+  if (invModal?.classList.contains('hidden')) openInventory();
+  else closeInventory();
+});
+document.getElementById('tbRestart')?.addEventListener('click', () => initMatch());
+document.getElementById('tbTime')?.addEventListener('click', () => {
+  DEV.timeScale = ((DEV.timeScale ?? 1) + 0.25) > 2 ? 0.5 : (DEV.timeScale ?? 1) + 0.25;
+  updateDevToolbarUI();
+});
+
 window.addEventListener('keydown', (e) => {
-  if (document.activeElement && document.activeElement.tagName === 'INPUT')
-    return;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
   gameState.keys[e.code] = true;
   if (!gameState.started) return;
 
@@ -1445,78 +1925,112 @@ window.addEventListener('keydown', (e) => {
     (gameState.keys['KeyD'] || gameState.keys['ArrowRight'] ? 1 : 0) -
     (gameState.keys['KeyA'] || gameState.keys['ArrowLeft'] ? 1 : 0);
 
-  if (e.code === 'Digit1') {
-    player.selectWeapon(0);
-    spine.selectSlot(player, 1);
+  if (e.code === 'KeyI') {
+    e.preventDefault();
+    if (invModal?.classList.contains('hidden')) openInventory();
+    else closeInventory();
+    return;
   }
-  if (e.code === 'Digit2') {
-    player.selectWeapon(1);
-    spine.selectSlot(player, 2);
+  if (e.code === 'KeyP') {
+    e.preventDefault();
+    openDrawer('character');
+    return;
   }
-  if (e.code === 'Digit3') {
-    player.selectWeapon(2);
-    spine.selectSlot(player, 3);
+  if (e.code === 'KeyV') {
+    e.preventDefault();
+    DEV.useSprites = !DEV.useSprites;
+    updateDevToolbarUI();
+    return;
   }
+  if (e.code === 'Escape') {
+    closeInventory();
+    closeDrawer();
+    return;
+  }
+  if (e.code === 'Tab') {
+    e.preventDefault();
+    if (drawer?.classList.contains('hidden')) openDrawer('character');
+    else closeDrawer();
+    return;
+  }
+
+  if (e.code.startsWith('Digit')) {
+    const numStr = e.code.replace('Digit', '');
+    let num = parseInt(numStr, 10);
+    if (num === 0) num = 10;
+    if (num >= 1 && num <= WEAPON_ORDER.length) {
+      player.selectWeapon(num - 1);
+    }
+  }
+
   if (e.code === 'KeyR') player.startReload();
   if (e.code === 'KeyG' || e.code === 'KeyE') player.throwGrenade();
   if (e.code === 'KeyC') spine.triggerBackflip(player, moveDir);
   if (e.code === 'KeyX') spine.triggerRoll(player, moveDir);
+
+  if (e.code === 'F2') { e.preventDefault(); initMatch(); }
+  if (e.code === 'F3') { e.preventDefault(); DEV.bots = !DEV.bots; initMatch(); }
+  if (e.code === 'F4') { e.preventDefault(); DEV.showHitboxes = !DEV.showHitboxes; updateDevToolbarUI(); }
+  if (e.code === 'BracketLeft') {
+    DEV.timeScale = Math.max(0.2, (DEV.timeScale || 1) - 0.2);
+    updateDevToolbarUI();
+  }
+  if (e.code === 'BracketRight') {
+    DEV.timeScale = Math.min(2.0, (DEV.timeScale || 1) + 0.2);
+    updateDevToolbarUI();
+  }
 });
 
-window.addEventListener('keyup', (e) => {
-  gameState.keys[e.code] = false;
-});
-
-window.addEventListener('mousemove', (e) => {
-  gameState.mouse.x = e.clientX;
-  gameState.mouse.y = e.clientY;
-});
-
+window.addEventListener('keyup', (e) => { gameState.keys[e.code] = false; });
+window.addEventListener('mousemove', (e) => { gameState.mouse.x = e.clientX; gameState.mouse.y = e.clientY; });
 window.addEventListener('mousedown', (e) => {
   if (!gameState.started) return;
-  if (e.button === 0) gameState.mouse.leftDown = true;
+  if (e.target?.closest?.('#hudLayer, #inventoryModal, #sfDrawer, #startScreen, #devToolbar, #sf-dev')) return;
+
+  if (e.button === 0) {
+    gameState.mouse.leftDown = true;
+    const p = gameState.entities[0];
+    if (p) p.tryFire();
+  }
   if (e.button === 2) gameState.mouse.rightDown = true;
 });
-
 window.addEventListener('mouseup', (e) => {
   if (e.button === 0) gameState.mouse.leftDown = false;
   if (e.button === 2) gameState.mouse.rightDown = false;
 });
-
-window.addEventListener('contextmenu', (e) => {
-  if (gameState.started) e.preventDefault();
-});
-
+window.addEventListener('contextmenu', (e) => { if (gameState.started) e.preventDefault(); });
 window.addEventListener('wheel', (e) => {
   if (!gameState.started) return;
   const player = gameState.entities[0];
   if (!player) return;
   const dir = e.deltaY > 0 ? 1 : -1;
-  const next = (player.weaponIndex + dir + WEAPONS.length) % WEAPONS.length;
+  const currentIdx = Math.max(0, WEAPON_ORDER.indexOf(player.sfWeaponId || 'shuriken'));
+  const next = (currentIdx + dir + WEAPON_ORDER.length) % WEAPON_ORDER.length;
   player.selectWeapon(next);
 });
 
-// Touch controls
+window.addEventListener('sf:sprites-updated', () => {
+  if (!drawer?.classList.contains('hidden') && drawerTab === 'character') renderDrawer();
+});
+window.addEventListener('sf:loadout-updated', () => {
+  updateWeaponHUD();
+  if (!invModal?.classList.contains('hidden')) renderInventory();
+});
+
 const joyZone = document.getElementById('joystickZone');
 const joyKnob = document.getElementById('joystickKnob');
 if (joyZone && joyKnob) {
-  joyZone.addEventListener(
-    'touchmove',
-    (e) => {
-      e.preventDefault();
-      const touch = e.touches[0];
-      const rect = joyZone.getBoundingClientRect();
-      const dx = touch.clientX - (rect.left + rect.width / 2);
-      const dy = touch.clientY - (rect.top + rect.height / 2);
-      const dist = Math.min(40, Math.hypot(dx, dy));
-      const ang = Math.atan2(dy, dx);
-      joyKnob.style.transform = `translate(${Math.cos(ang) * dist}px, ${
-        Math.sin(ang) * dist
-      }px)`;
-      gameState.touch.moveX = (Math.cos(ang) * dist) / 40;
-    },
-    { passive: false }
-  );
+  joyZone.addEventListener('touchmove', (e) => {
+    e.preventDefault();
+    const touch = e.touches[0];
+    const rect = joyZone.getBoundingClientRect();
+    const dx = touch.clientX - (rect.left + rect.width / 2);
+    const dy = touch.clientY - (rect.top + rect.height / 2);
+    const dist = Math.min(40, Math.hypot(dx, dy));
+    const ang = Math.atan2(dy, dx);
+    joyKnob.style.transform = `translate(${Math.cos(ang) * dist}px, ${Math.sin(ang) * dist}px)`;
+    gameState.touch.moveX = (Math.cos(ang) * dist) / 40;
+  }, { passive: false });
 
   joyZone.addEventListener('touchend', () => {
     joyKnob.style.transform = 'translate(0px, 0px)';
@@ -1527,33 +2041,28 @@ if (joyZone && joyKnob) {
 const bindHoldTouch = (id, key) => {
   const el = document.getElementById(id);
   if (!el) return;
-  el.addEventListener(
-    'touchstart',
-    (e) => {
-      e.preventDefault();
-      gameState.touch[key] = true;
-    },
-    { passive: false }
-  );
-  el.addEventListener('touchend', () => {
-    gameState.touch[key] = false;
-  });
+  el.addEventListener('touchstart', (e) => { e.preventDefault(); gameState.touch[key] = true; }, { passive: false });
+  el.addEventListener('touchend', () => { gameState.touch[key] = false; });
 };
-bindHoldTouch('btnTouchFire', 'fire');
 bindHoldTouch('btnTouchJet', 'jet');
 
-const btnTouchFrag = document.getElementById('btnTouchGrenade');
-if (btnTouchFrag) {
-  btnTouchFrag.addEventListener(
-    'touchstart',
-    (e) => {
-      e.preventDefault();
-      const p = gameState.entities[0];
-      if (p) p.throwGrenade();
-    },
-    { passive: false }
-  );
+const btnTouchFire = document.getElementById('btnTouchFire');
+if (btnTouchFire) {
+  btnTouchFire.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    gameState.touch.fire = true;
+    const p = gameState.entities[0];
+    if (p) p.tryFire();
+  }, { passive: false });
+  btnTouchFire.addEventListener('touchend', () => {
+    gameState.touch.fire = false;
+  });
 }
+
+document.getElementById('btnTouchGrenade')?.addEventListener('touchstart', (e) => {
+  e.preventDefault();
+  gameState.entities[0]?.throwGrenade();
+}, { passive: false });
 
 function refreshTouchVisibility() {
   const autoTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
@@ -1566,34 +2075,56 @@ document.getElementById('btnToggleTouch')?.addEventListener('click', () => {
   refreshTouchVisibility();
 });
 
-canvas.addEventListener(
-  'touchmove',
-  (e) => {
-    if (!gameState.started) return;
-    for (const t of e.touches) {
-      if (t.clientX > width * 0.35) {
-        gameState.mouse.x = t.clientX;
-        gameState.mouse.y = t.clientY;
-        break;
-      }
+canvas.addEventListener('touchmove', (e) => {
+  if (!gameState.started) return;
+  for (const t of e.touches) {
+    if (t.clientX > width * 0.35) {
+      gameState.mouse.x = t.clientX;
+      gameState.mouse.y = t.clientY;
+      break;
     }
-  },
-  { passive: true }
-);
+  }
+}, { passive: true });
+
+window.SF = {
+  DEV,
+  gameState,
+  WEAPONS,
+  WEAPON_ORDER,
+  PLATFORMS,
+  SPAWN_POINTS,
+  spine,
+  OliveAssets,
+  initMatch,
+  applyArena,
+  DEV_ARENA,
+  damageCrate,
+  updateCrates,
+  initCrates,
+  openInventory,
+  closeInventory,
+  openDrawer,
+  closeDrawer,
+  restart: () => initMatch(),
+  noBots: () => { DEV.bots = false; initMatch(); },
+  toggleSprites: () => { DEV.useSprites = !DEV.useSprites; updateDevToolbarUI(); },
+};
 
 if (DEV?.enabled && DEV?.autoStart) {
-  enterArenaUI();
+  enterArenaUI(true);
 } else {
   initMatch();
 }
+updateDevToolbarUI();
 
 let lastTime = performance.now();
 function gameLoop(now) {
   try {
     const rawDt = (now - lastTime) / 1000;
     lastTime = now;
+    const scale = DEV?.timeScale ?? 1;
     const dt = Number.isFinite(rawDt)
-      ? Math.min(0.05, Math.max(0, rawDt))
+      ? Math.min(0.05, Math.max(0, rawDt)) * scale
       : 0.016;
 
     const allowBots = botsEnabled();
@@ -1603,35 +2134,28 @@ function gameLoop(now) {
       ent.update(dt);
     }
     updateCombatAndWorld(dt);
+    spine.update(dt);
 
     const player = gameState.entities[0];
-    const camTargetX =
-      gameState.started && player && Number.isFinite(player.x)
-        ? player.x + player.w / 2
-        : 1500;
-    const camTargetY =
-      gameState.started && player && Number.isFinite(player.y)
-        ? player.y + player.h / 2
-        : 850;
+    const camTargetX = gameState.started && player && Number.isFinite(player.x)
+      ? player.x + player.w / 2 : 1400;
+    const camTargetY = gameState.started && player && Number.isFinite(player.y)
+      ? player.y + player.h / 2 : 1100;
 
     if (!Number.isFinite(gameState.camera.x)) gameState.camera.x = camTargetX;
     if (!Number.isFinite(gameState.camera.y)) gameState.camera.y = camTargetY;
 
-    gameState.camera.x +=
-      (camTargetX - gameState.camera.x) * Math.min(1, 8 * dt);
-    gameState.camera.y +=
-      (camTargetY - gameState.camera.y) * Math.min(1, 8 * dt);
+    gameState.camera.x += (camTargetX - gameState.camera.x) * Math.min(1, 8 * dt);
+    gameState.camera.y += (camTargetY - gameState.camera.y) * Math.min(1, 8 * dt);
     gameState.camera.shake = Math.max(0, gameState.camera.shake - 45 * dt);
 
     gameState.mouse.worldX = gameState.mouse.x - width / 2 + gameState.camera.x;
-    gameState.mouse.worldY =
-      gameState.mouse.y - height / 2 + gameState.camera.y;
+    gameState.mouse.worldY = gameState.mouse.y - height / 2 + gameState.camera.y;
 
-    renderScene(ctx, width, height, gameState, WEAPONS);
+    renderScene(ctx, width, height, gameState, LEGACY_WEAPONS, spine);
   } catch (err) {
     console.error('Game loop error:', err);
   }
   requestAnimationFrame(gameLoop);
 }
-
-requestAnimationFrame(gameLoop); 
+requestAnimationFrame(gameLoop);

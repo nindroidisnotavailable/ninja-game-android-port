@@ -1,69 +1,85 @@
-export const ARENA = { width: 3000, height: 1650, gravity: 1550 };
+import { initCrates } from './destructible.js';
+
+export const ARENA = {
+  width: 2800,
+  height: 1600,
+  gravity: 1900,
+};
 
 export const PLATFORMS = [
-  { x: 0, y: ARENA.height - 60, w: ARENA.width, h: 60, type: 'ground' },
-  { x: 0, y: 0, w: ARENA.width, h: 40, type: 'wall' },
-  { x: 0, y: 0, w: 50, h: ARENA.height, type: 'wall' },
-  { x: ARENA.width - 50, y: 0, w: 50, h: ARENA.height, type: 'wall' },
+  // Main floor & boundaries
+  { x: 0, y: 1500, w: 2800, h: 100, type: 'solid' },
+  { x: -40, y: 0, w: 40, h: 1600, type: 'solid' },
+  { x: 2800, y: 0, w: 40, h: 1600, type: 'solid' },
+  { x: 0, y: -40, w: 2800, h: 40, type: 'solid' },
 
-  { x: 1150, y: 1120, w: 700, h: 32, type: 'platform' },
-  { x: 1320, y: 760, w: 360, h: 28, type: 'platform' },
-  { x: 1465, y: 1152, w: 70, h: 240, type: 'pillar' },
+  // Lower left & right raised platforms
+  { x: 120, y: 1260, w: 420, h: 24, type: 'solid' },
+  { x: 120, y: 1220, w: 80, h: 40, type: 'solid' },
+  { x: 2260, y: 1260, w: 420, h: 24, type: 'solid' },
+  { x: 2620, y: 1220, w: 80, h: 40, type: 'solid' },
 
-  { x: 220, y: 1320, w: 460, h: 30, type: 'platform' },
-  { x: 580, y: 980, w: 440, h: 28, type: 'platform' },
-  { x: 180, y: 680, w: 420, h: 28, type: 'platform' },
-  { x: 760, y: 460, w: 340, h: 26, type: 'platform' },
-  { x: 860, y: 1008, w: 42, h: 330, type: 'pillar' },
+  // Mid center bridge & blocks
+  { x: 900, y: 1160, w: 720, h: 24, type: 'solid' },
+  { x: 1240, y: 1040, w: 100, h: 120, type: 'solid' },
+  { x: 1100, y: 1120, w: 100, h: 16, type: 'solid' },
+  { x: 1400, y: 1120, w: 100, h: 16, type: 'solid' },
 
-  { x: 2320, y: 1320, w: 460, h: 30, type: 'platform' },
-  { x: 1980, y: 980, w: 440, h: 28, type: 'platform' },
-  { x: 2400, y: 680, w: 420, h: 28, type: 'platform' },
-  { x: 1900, y: 460, w: 340, h: 26, type: 'platform' },
-  { x: 2098, y: 1008, w: 42, h: 330, type: 'pillar' },
+  // Upper mid platforms
+  { x: 380, y: 920, w: 440, h: 24, type: 'solid' },
+  { x: 1120, y: 800, w: 560, h: 24, type: 'solid' },
+  { x: 1980, y: 920, w: 440, h: 24, type: 'solid' },
 
-  { x: 1250, y: 340, w: 500, h: 24, type: 'platform' },
+  // High vertical pillars & upper ledges
+  { x: 660, y: 300, w: 40, h: 520, type: 'solid' },
+  { x: 2100, y: 260, w: 40, h: 560, type: 'solid' },
+  { x: 1240, y: 160, w: 320, h: 24, type: 'solid' },
+  { x: 240, y: 520, w: 260, h: 20, type: 'solid' },
+  { x: 2300, y: 520, w: 260, h: 20, type: 'solid' },
 
-  { x: 480, y: ARENA.height - 140, w: 120, h: 80, type: 'crate' },
-  { x: 1120, y: ARENA.height - 150, w: 90, h: 90, type: 'crate' },
-  { x: 1790, y: ARENA.height - 150, w: 90, h: 90, type: 'crate' },
-  { x: 2400, y: ARENA.height - 140, w: 120, h: 80, type: 'crate' },
+  // Destructible crates
+  { x: 600, y: 1460, w: 40, h: 40, type: 'crate' },
+  { x: 640, y: 1460, w: 40, h: 40, type: 'crate' },
+  { x: 620, y: 1420, w: 40, h: 40, type: 'crate' },
+  { x: 2080, y: 1460, w: 40, h: 40, type: 'crate' },
+  { x: 2120, y: 1460, w: 40, h: 40, type: 'crate' },
+  { x: 2100, y: 1420, w: 40, h: 40, type: 'crate' },
+  { x: 980, y: 1120, w: 40, h: 40, type: 'crate' },
+  { x: 1780, y: 1120, w: 40, h: 40, type: 'crate' },
+];
+
+initCrates(PLATFORMS);
+
+export const SPAWN_POINTS = [
+  { x: 260, y: 1440 },
+  { x: 2540, y: 1440 },
+  { x: 520, y: 880 },
+  { x: 2280, y: 880 },
+  { x: 1400, y: 1160 },
+  { x: 1400, y: 760 },
 ];
 
 export const PICKUPS = [
-  { x: 1500, y: 710, type: 'health', active: true, respawnTimer: 0 },
-  { x: 380, y: 630, type: 'health', active: true, respawnTimer: 0 },
-  { x: 2620, y: 630, type: 'health', active: true, respawnTimer: 0 },
-  { x: 1500, y: 1530, type: 'grenade', active: true, respawnTimer: 0 },
-  { x: 1500, y: 290, type: 'health', active: true, respawnTimer: 0 },
-];
-
-export const SPAWN_POINTS = [
-  { x: 300, y: 1200 },
-  { x: 2700, y: 1200 },
-  { x: 1500, y: 650 },
-  { x: 750, y: 880 },
-  { x: 2250, y: 880 },
-  { x: 1500, y: 240 },
-  { x: 1050, y: 1480 },
-  { x: 1950, y: 1480 },
+  { type: 'health', x: 320, y: 1210, active: true, respawnTimer: 0 },
+  { type: 'health', x: 2480, y: 1210, active: true, respawnTimer: 0 },
+  { type: 'health', x: 1400, y: 750, active: true, respawnTimer: 0 },
+  { type: 'fuel', x: 860, y: 1110, active: true, respawnTimer: 0 },
+  { type: 'fuel', x: 1940, y: 1110, active: true, respawnTimer: 0 },
 ];
 
 export const SKYLINE_LAYERS = [
   Array.from({ length: 24 }, (_, i) => ({
-    x: i * 180 - 200,
-    w: 110 + ((i * 37) % 90),
-    h: 350 + ((i * 93) % 450),
-    windows: (i % 3) + 1,
+    x: i * 130 - 100,
+    w: 80 + ((i * 37) % 45),
+    h: 280 + ((i * 53) % 320),
   })),
-  Array.from({ length: 20 }, (_, i) => ({
-    x: i * 220 - 150,
-    w: 130 + ((i * 53) % 100),
-    h: 220 + ((i * 71) % 340),
-    antenna: i % 2 === 0,
+  Array.from({ length: 18 }, (_, i) => ({
+    x: i * 180 - 80,
+    w: 110 + ((i * 29) % 60),
+    h: 200 + ((i * 41) % 260),
   })),
 ];
 
 export function aabbOverlap(ax, ay, aw, ah, bx, by, bw, bh) {
   return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
-}
+} a

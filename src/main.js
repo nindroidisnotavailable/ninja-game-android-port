@@ -8,6 +8,8 @@ import {
 import { DEV } from './devConfig.js';
 import { SoundFX } from './audio.js';
 import { renderScene } from './renderer.js';
+import { WEAPONS, LEGACY_WEAPONS, getWeaponByIndex } from './weapons.js';
+import { createStoneFlowerSpine } from './stoneFlowerSpine.js';
 
 const styleEl = document.createElement('style');
 styleEl.textContent = `
@@ -280,54 +282,6 @@ app.innerHTML = `
   </div>
 `;
 
-const WEAPONS = [
-  {
-    id: 0,
-    name: 'SHURIKEN',
-    type: 'projectile',
-    fireRate: 0.28,
-    burstCount: 3,
-    burstDelay: 0.045,
-    speed: 1450,
-    damage: 16,
-    spread: 0.07,
-    magSize: Infinity,
-    reloadTime: 0,
-    color: '#38bdf8',
-    gravity: 160,
-  },
-  {
-    id: 1,
-    name: 'AR-76 PULSE',
-    type: 'bullet',
-    fireRate: 0.105,
-    burstCount: 1,
-    burstDelay: 0,
-    speed: 2100,
-    damage: 14,
-    spread: 0.045,
-    magSize: 30,
-    reloadTime: 1.35,
-    color: '#fbbf24',
-    gravity: 40,
-  },
-  {
-    id: 2,
-    name: 'RAIL SNIPER',
-    type: 'rail',
-    fireRate: 0.95,
-    burstCount: 1,
-    burstDelay: 0,
-    speed: 3400,
-    damage: 78,
-    spread: 0.005,
-    magSize: 5,
-    reloadTime: 1.8,
-    color: '#f43f5e',
-    gravity: 0,
-  },
-];
-
 const sfx = new SoundFX();
 const canvas = document.getElementById('gameCanvas');
 const ctx = canvas.getContext('2d');
@@ -370,6 +324,17 @@ const gameState = {
   ragdolls: [],
   floatingTexts: [],
 };
+
+const spine = createStoneFlowerSpine({
+  canvas,
+  gameState,
+  sfx,
+  initMatch,
+  getWidth: () => width,
+  getHeight: () => height,
+  spawnParticle,
+  addFloatingText,
+});
 
 function botsEnabled() {
   return !(DEV?.enabled && DEV?.bots === false);
@@ -545,7 +510,7 @@ class Ninja {
   }
 
   selectWeapon(idx) {
-    if (idx < 0 || idx >= WEAPONS.length || this.weaponIndex === idx) return;
+    if (idx < 0 || idx >= LEGACY_WEAPONS.length || this.weaponIndex === idx) return;
     this.weaponIndex = idx;
     this.burstQueue = 0;
     this.reloadTimer = 0;
@@ -553,7 +518,7 @@ class Ninja {
   }
 
   startReload() {
-    const w = WEAPONS[this.weaponIndex];
+    const w = getWeaponByIndex(this.weaponIndex);
     if (
       w.magSize === Infinity ||
       this.reloadTimer > 0 ||
@@ -1475,11 +1440,27 @@ window.addEventListener('keydown', (e) => {
 
   const player = gameState.entities[0];
   if (!player) return;
-  if (e.code === 'Digit1') player.selectWeapon(0);
-  if (e.code === 'Digit2') player.selectWeapon(1);
-  if (e.code === 'Digit3') player.selectWeapon(2);
+
+  const moveDir =
+    (gameState.keys['KeyD'] || gameState.keys['ArrowRight'] ? 1 : 0) -
+    (gameState.keys['KeyA'] || gameState.keys['ArrowLeft'] ? 1 : 0);
+
+  if (e.code === 'Digit1') {
+    player.selectWeapon(0);
+    spine.selectSlot(player, 1);
+  }
+  if (e.code === 'Digit2') {
+    player.selectWeapon(1);
+    spine.selectSlot(player, 2);
+  }
+  if (e.code === 'Digit3') {
+    player.selectWeapon(2);
+    spine.selectSlot(player, 3);
+  }
   if (e.code === 'KeyR') player.startReload();
   if (e.code === 'KeyG' || e.code === 'KeyE') player.throwGrenade();
+  if (e.code === 'KeyC') spine.triggerBackflip(player, moveDir);
+  if (e.code === 'KeyX') spine.triggerRoll(player, moveDir);
 });
 
 window.addEventListener('keyup', (e) => {

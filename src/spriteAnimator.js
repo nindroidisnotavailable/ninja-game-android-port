@@ -287,4 +287,4 @@ export class SpriteAnimator {
   }
 }
 
-export const spriteAnimator = new SpriteAnimator(); w
+export const spriteAnimator = new SpriteAnimator(); 

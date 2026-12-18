@@ -32,7 +32,6 @@ export function drawNinja(ctx, ninja, weapons, timeSec = 0, gameState = null) {
     drawProceduralNinja(ctx, ninja, weapons);
   }
 
-  // Stun visual
   if ((ninja.stunTimer || 0) > 0) {
     ctx.save();
     try {
@@ -183,7 +182,24 @@ function drawProceduralNinja(ctx, ninja, weapons) {
 
       ctx.translate(-recoil, 0);
       const wid = weapon?.id ?? 0;
-      if (wid === 'firework' || wid === 99) {
+
+      if (wid === 'gillie_sniper' || wid === 'gillie_ultimate') {
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2;
+        ctx.fillRect(4, -5, 34, 10);
+        ctx.strokeRect(4, -5, 34, 10);
+        ctx.fillStyle = '#dc2626';
+        ctx.beginPath();
+        ctx.arc(40, 0, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (wid === 'gillie_melee') {
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 1.6;
+        ctx.fillRect(6, -3, 30, 6);
+        ctx.strokeRect(6, -3, 30, 6);
+      } else if (wid === 'firework' || wid === 99) {
         ctx.fillStyle = '#1e293b';
         ctx.strokeStyle = '#ff7a3d';
         ctx.lineWidth = 1.6;
@@ -329,7 +345,11 @@ export function renderScene(ctx, width, height, gameState, weapons, spine = null
   try {
     const shakeX = (Math.random() - 0.5) * gameState.camera.shake;
     const shakeY = (Math.random() - 0.5) * gameState.camera.shake;
-    ctx.translate(width / 2 - camX + shakeX, height / 2 - camY + shakeY);
+
+    const zoom = Number.isFinite(gameState.camera.zoom) ? gameState.camera.zoom : 1;
+    ctx.translate(width / 2, height / 2);
+    ctx.scale(zoom, zoom);
+    ctx.translate(-camX + shakeX, -camY + shakeY);
 
     ctx.strokeStyle = 'rgba(192, 132, 252, 0.045)';
     ctx.lineWidth = 1;
@@ -421,7 +441,51 @@ export function renderScene(ctx, width, height, gameState, weapons, spine = null
     for (const p of gameState.projectiles) {
       ctx.save();
       try {
-        if (p.sfSpec?.id === 'firework' || p.weaponId === 99) {
+        if (p.gillieUltShot) {
+          const beamW = (p.radius || 40) * 2;
+          // Outer glow
+          ctx.strokeStyle = 'rgba(220, 38, 38, 0.4)';
+          ctx.lineWidth = beamW;
+          ctx.lineCap = 'round';
+          ctx.beginPath();
+          ctx.moveTo(p.prevX, p.prevY);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        
+          // Mid body
+          ctx.strokeStyle = '#dc2626';
+          ctx.lineWidth = beamW * 0.62;
+          ctx.beginPath();
+          ctx.moveTo(p.prevX, p.prevY);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        
+          // Bright core
+          ctx.strokeStyle = '#fecaca';
+          ctx.lineWidth = beamW * 0.26;
+          ctx.beginPath();
+          ctx.moveTo(p.prevX, p.prevY);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        
+          // Leading tip orb
+          ctx.fillStyle = '#fff5f5';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, beamW * 0.35, 0, Math.PI * 2);
+          ctx.fill();
+        
+        } else if (p.gillieShot) {
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(p.prevX, p.prevY);
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+          ctx.fillStyle = '#fff';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.sfSpec?.id === 'firework' || p.weaponId === 99) {
           ctx.strokeStyle = p.color || '#ff7a3d';
           ctx.lineWidth = 4;
           ctx.beginPath();

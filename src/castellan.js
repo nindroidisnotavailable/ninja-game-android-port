@@ -1,5 +1,6 @@
 import { ARENA, PLATFORMS, aabbOverlap } from './world.js';
 import { WEAPONS } from './weapons.js';
+import { raycastEnd } from './collision.js';
 
 export function initCastellanState(ninja) {
   ninja.parasiteId = 'castellan';
@@ -10,24 +11,6 @@ export function initCastellanState(ninja) {
   ninja.gmCheckmateRays = [];
   ninja.gmCheckmateHit = new Set();
   ninja.gmKnightDash = null;
-}
-
-function raycastEnd(x, y, angle, maxDist, platforms) {
-  const step = 12;
-  let dist = 0;
-  const dx = Math.cos(angle), dy = Math.sin(angle);
-  while (dist < maxDist) {
-    const nx = x + dx * (dist + step);
-    const ny = y + dy * (dist + step);
-    let hit = false;
-    for (const p of platforms) {
-      if (p.alive === false) continue;
-      if (nx >= p.x && nx <= p.x + p.w && ny >= p.y && ny <= p.y + p.h) { hit = true; break; }
-    }
-    if (hit) break;
-    dist += step;
-  }
-  return { x: x + dx * dist, y: y + dy * dist };
 }
 
 export function updateCastellan(ninja, dt, gameState, hooks) {

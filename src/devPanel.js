@@ -7,6 +7,7 @@ import {
   snap, applyArena, exportArena, saveArena, loadArena, DEV_ARENA,
 } from './arena.js';
 import { initCrates } from './destructible.js';
+import { CLASSES, getClassDef } from './classes.js';
 
 export class DevPanel {
   constructor(h) {
@@ -88,11 +89,18 @@ export class DevPanel {
     const gs = this.h.gameState ? this.h.gameState() : null;
     const player = this.h.player ? this.h.player() : null;
     const curDiff = gs?.difficulty || 'medium';
-    const playerClass = player?.classId || 'human';
-    const playerPara = player?.parasiteId || 'melee';
-    const isVice = playerClass === 'parasite' && playerPara !== 'gillie' && playerPara !== 'castellan' && playerPara !== 'grandmaster';
-    const isGillie = playerClass === 'parasite' && playerPara === 'gillie';
-    const isCastellan = playerClass === 'parasite' && (playerPara === 'castellan' || playerPara === 'grandmaster');
+    const playerCls = player
+      ? getClassDef(player.classId, player.parasiteId)
+      : CLASSES.human;
+
+    const classButtonsHtml = Object.values(CLASSES).map((c) => {
+      const isActive = playerCls.id === c.id;
+      return `<button data-a="cls:${c.id}" class="${isActive ? 'on' : ''}">${c.label}</button>`;
+    }).join('');
+
+    const debugButtonsHtml = (playerCls.debugActions || []).map((act, i) =>
+      `<button data-a="dbg:${playerCls.id}:${i}">${act.label}</button>`
+    ).join('');
 
     const field = (k) => {
       const v = w[k];
@@ -123,26 +131,9 @@ export class DevPanel {
           <select id="sf-diff">${['easy', 'medium', 'hard']
             .map((d) => `<option value="${d}" ${curDiff === d ? 'selected' : ''}>${d}</option>`).join('')}</select>
         </label>
-        <div style="display:flex;gap:4px;flex-wrap:wrap">
-          <button data-a="clsHuman" class="${playerClass === 'human' ? 'on' : ''}">Human</button>
-          <button data-a="clsVice" class="${isVice ? 'on' : ''}">Vice</button>
-          <button data-a="clsGillie" class="${isGillie ? 'on' : ''}">Gillie</button>
-          <button data-a="clsCastellan" class="${isCastellan ? 'on' : ''}">Castellan</button>
-        </div>
-        ${isVice ? `<div style="display:flex;gap:4px;flex-wrap:wrap">
-            <button data-a="fillShield">Fill Shield</button>
-            <button data-a="fillAbsorbed">Fill Absorbed</button>
-            <button data-a="imbueToggle">${player?.imbueMode ? 'Imbue OFF' : 'Imbue ON'}</button>
-          </div><small>Vice: 1 Punch, 2 Grapple, 3/Q Unleash, F Imbue.</small>`
-        : isGillie ? `<div style="display:flex;gap:4px;flex-wrap:wrap">
-            <button data-a="fillMeter">Fill Maelstrom</button>
-            <button data-a="addUltShots">+1 Ult Shot</button>
-          </div><small>Gillie: 1 Rifle, 2 Swing, 3/Q Maximum Maelstrom, B Bullet View.</small>`
-        : isCastellan ? `<div style="display:flex;gap:4px;flex-wrap:wrap">
-            <button data-a="fillGmMeter">Fill Material</button>
-            <button data-a="spawnPawn">Spawn Pawn</button>
-          </div><small>Castellan: 1 Bishop, 2 Knight's Gambit (5% HP), 3/Q Checkmate, G Pawn March.</small>`
-        : `<small>Human: full arsenal + Ego Blade (T/F).</small>`}
+        <div style="display:flex;gap:4px;flex-wrap:wrap">${classButtonsHtml}</div>
+        ${debugButtonsHtml ? `<div style="display:flex;gap:4px;flex-wrap:wrap">${debugButtonsHtml}</div>` : ''}
+        <small>${playerCls.description}</small>
       </section>
       <section><b>Toggles</b>
         <label><input type="checkbox" data-t="showHitboxes" ${DEV.showHitboxes ? 'checked' : ''}> hitboxes</label>
@@ -211,47 +202,6 @@ export class DevPanel {
       restart: () => this.h.restart?.(),
       designer: () => this.h.openDesigner?.(),
       loadout: () => this.h.openWeaponSelect?.(),
-      clsHuman: () => { this.h.setClass?.('human'); this.build(); },
-      clsVice: () => { this.h.setClass?.('parasite', 'melee'); this.build(); },
-      clsGillie: () => { this.h.setClass?.('parasite', 'gillie'); this.build(); },
-      clsCastellan: () => { this.h.setClass?.('parasite', 'castellan'); this.build(); },
-      fillShield: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && p.parasiteId === 'melee') {
-          p.shield = p.maxShield || 80;
-          p.shieldRegenTimer = 0;
-        }
-      },
-      fillAbsorbed: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && p.parasiteId === 'melee') {
-          p.absorbed = p.maxAbsorbed || 220;
-        }
-      },
-      imbueToggle: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && p.parasiteId === 'melee') {
-          p.imbueMode = !p.imbueMode;
-        }
-        this.build();
-      },
-      fillMeter: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && p.parasiteId === 'gillie') p.gillieMeter = 100;
-      },
-      addUltShots: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && p.parasiteId === 'gillie') {
-          p.gillieUltShots = (p.gillieUltShots || 0) + 1;
-        }
-      },
-      fillGmMeter: () => {
-        const p = this.h.player?.();
-        if (p && p.classId === 'parasite' && (p.parasiteId === 'castellan' || p.parasiteId === 'grandmaster')) {
-          p.gmMeter = 100;
-        }
-      },
-      spawnPawn: () => this.h.spawnPawn?.(),
       wnew: () => {
         const id = prompt('New weapon id (no spaces):', this.cur + '_copy');
         if (id) {
@@ -282,7 +232,33 @@ export class DevPanel {
     };
 
     this.el.querySelectorAll('[data-a]').forEach((b) => {
-      b.onclick = () => { try { A[b.dataset.a](); } catch (e) { alert(e.message); } };
+      b.onclick = () => {
+        try {
+          const a = b.dataset.a;
+
+          if (a.startsWith('cls:')) {
+            const clsId = a.slice(4);
+            const cls = CLASSES[clsId];
+            if (!cls) return;
+            if (cls.isParasite) this.h.setClass?.('parasite', cls.parasiteId);
+            else this.h.setClass?.('human');
+            this.build();
+            return;
+          }
+
+          if (a.startsWith('dbg:')) {
+            const [, clsId, idxStr] = a.split(':');
+            const cls = CLASSES[clsId];
+            const act = cls?.debugActions?.[parseInt(idxStr, 10)];
+            const p = this.h.player?.();
+            if (act) act.fn?.(p, { spawnPawn: () => this.h.spawnPawn?.() });
+            this.build();
+            return;
+          }
+
+          A[a]?.();
+        } catch (e) { alert(e.message); }
+      };
     });
   }
 

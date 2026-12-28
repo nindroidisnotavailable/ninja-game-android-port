@@ -85,7 +85,7 @@ const BISHOP = {
           const shooter = entities.find((e) => e.id === p.ownerId);
           // KNOWN BUG (preserved for now): main.js normalizes parasiteId to 'castellan',
           // so this 'grandmaster' check never fires. Fix in next pass.
-          if (shooter && shooter.parasiteId === 'grandmaster') {
+          if (shooter && shooter.parasiteId === 'castellan') {
             shooter.gmTempo = 2.0;
           }
 
@@ -212,7 +212,7 @@ const GILLIE_SHOT = {
           if (owner && owner.classId === 'parasite' && owner.parasiteId === 'gillie') {
             // KNOWN BUG (preserved for now): main.js takeDamage also does this
             // same increment, so gillie rifle hits count meter twice. Fix in next pass.
-            owner.gillieMeter = Math.min(100, (owner.gillieMeter || 0) + dmg * 0.12);
+        
             owner.gillieLockTimer = 0;
             owner.gillieActiveBullet = null;
           }

@@ -4,14 +4,12 @@ import { WEAPONS, weaponsForSlot } from './weapons.js';
 import { DevPanel } from './devPanel.js';
 import { damageCrate, updateCrates, initCrates } from './destructible.js';
 import { ensureEgoSword, updateEgoSword, drawEgoSword } from './egoSword.js';
-import { initParasiteState, updateParasite, fireParasiteWeapon, drawParasiteOverlay } from './parasite.js';
-import { initGillieState, updateGillie, fireGillieWeapon, drawGillieOverlay } from './gillie.js';
-import {
-  initCastellanState, updateCastellan, fireCastellanWeapon,
-  drawCastellanOverlay, drawPawns, spawnPawn,
-} from './castellan.js';
+import { spawnPawn, drawPawns } from './castellan.js';
+import { getClassDef } from './classes.js';
+import { loadStoneFlowerLoadout, saveStoneFlowerLoadout } from './loadout.js';
 
-const LOADOUT_KEY = 'sf_loadout_v3';
+// Re-export for backward compat (main.js still imports these from here in the current code)
+export { loadStoneFlowerLoadout, saveStoneFlowerLoadout };
 
 export function installAudioBridge(sfx) {
   if (!sfx) return;
@@ -20,29 +18,6 @@ export function installAudioBridge(sfx) {
   if (!sfx.playWhoosh) sfx.playWhoosh = (vol = 0.16) => sfx.playJump?.(vol);
   if (!sfx.playPickup) sfx.playPickup = () => sfx.playHit?.(0.12);
   if (!sfx.playShield) sfx.playShield = (vol = 0.22) => sfx.playRifle?.(vol);
-}
-
-export function loadStoneFlowerLoadout() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(LOADOUT_KEY) || 'null');
-    if (saved?.primary && saved?.secondary) {
-      return {
-        primary: saved.primary,
-        secondary: saved.secondary,
-        special: saved.special || 'spear',
-        unarmed: 'unarmed',
-      };
-    }
-  } catch (_) {}
-  return { primary: 'shuriken', secondary: 'sniper', special: 'firework', unarmed: 'unarmed' };
-}
-
-export function saveStoneFlowerLoadout(loadout) {
-  localStorage.setItem(LOADOUT_KEY, JSON.stringify(loadout));
-}
-
-function normalizeParaId(pid) {
-  return pid === 'grandmaster' ? 'castellan' : (pid || 'melee');
 }
 
 export function createStoneFlowerSpine({
@@ -91,43 +66,18 @@ export function createStoneFlowerSpine({
           if (p && gameState.pawns) spawnPawn(p, gameState, { spawnParticle });
         },
         restart: () => initMatch(),
-        setBots: (on) => {
-          DEV.bots = Boolean(on);
-          initMatch();
-        },
+        setBots: (on) => { DEV.bots = Boolean(on); initMatch(); },
       })
     : null;
 
   function attachNinja(ninja) {
-    if (ninja.classId === 'parasite') {
-      const pid = normalizeParaId(ninja.parasiteId);
-      ninja.parasiteId = pid;
-      if (pid === 'gillie') {
-        ninja.sfLoadout = {
-          primary: 'gillie_sniper', secondary: 'gillie_melee',
-          special: 'gillie_ultimate', unarmed: 'unarmed',
-        };
-        ninja.sfWeaponId = 'gillie_sniper';
-        initGillieState(ninja);
-      } else if (pid === 'castellan') {
-        ninja.sfLoadout = {
-          primary: 'bishop', secondary: 'knight',
-          special: 'checkmate', unarmed: 'unarmed',
-        };
-        ninja.sfWeaponId = 'bishop';
-        initCastellanState(ninja);
-      } else {
-        ninja.sfLoadout = {
-          primary: 'parasite_punch', secondary: 'parasite_grapple',
-          special: 'parasite_release', unarmed: 'unarmed',
-        };
-        ninja.sfWeaponId = 'parasite_punch';
-        initParasiteState(ninja);
-      }
-    } else {
-      ninja.sfLoadout = loadStoneFlowerLoadout();
-      ninja.sfWeaponId = ninja.sfLoadout.primary;
-    }
+    const cls = getClassDef(ninja.classId, ninja.parasiteId);
+    if (cls.isParasite) ninja.parasiteId = cls.parasiteId;
+
+    const loadout = cls.loadout();
+    ninja.sfLoadout = loadout;
+    ninja.sfWeaponId = cls.primaryWeapon(loadout);
+    cls.init?.(ninja);
 
     ninja.sfCooldown = 0;
     ninja.sfInvuln = 0;
@@ -210,32 +160,15 @@ export function createStoneFlowerSpine({
   function fireStoneFlowerWeapon(ninja, chargeStrength = 1) {
     if (!ninja?.alive || ninja.sfCooldown > 0 || (ninja.stunTimer || 0) > 0) return false;
     const spec = WEAPONS[ninja.sfWeaponId] || WEAPONS.shuriken || WEAPONS.unarmed;
-    const pid = normalizeParaId(ninja.parasiteId);
+    const cls = getClassDef(ninja.classId, ninja.parasiteId);
 
-    // Castellan (Chess Parasite)
-    if (spec.parasiteOnly && pid === 'castellan') {
-      const fired = fireCastellanWeapon(ninja, spec, gameState, {
-        spawnParticle, addFloatingText, damageCratesAt, sfx,
-      });
-      ninja.sfCooldown = fired ? (spec.cooldown ?? spec.fireRate ?? 0.8) : 0.25;
-      return fired;
-    }
-
-    // Gillie
-    if (spec.parasiteOnly && pid === 'gillie' && spec.id.startsWith('gillie_')) {
-      const fired = fireGillieWeapon(ninja, spec, gameState, {
+    // Class-specific parasite weapon
+    if (spec.parasiteOnly && cls.fire) {
+      const fired = cls.fire(ninja, spec, gameState, {
         spawnParticle, addFloatingText, damageCratesAt, sfx,
       });
       ninja.sfCooldown = fired ? (spec.cooldown ?? spec.fireRate ?? 0.35) : 0.3;
       return fired;
-    }
-
-    // Vice
-    if (spec.parasiteOnly && pid !== 'gillie' && pid !== 'castellan') {
-      ninja.sfCooldown = spec.cooldown ?? spec.fireRate ?? 0.35;
-      return fireParasiteWeapon(ninja, gameState, {
-        spawnParticle, addFloatingText, damageCratesAt, sfx,
-      });
     }
 
     ninja.sfCooldown = spec.cooldown ?? spec.fireRate ?? 0.35;
@@ -393,16 +326,8 @@ export function createStoneFlowerSpine({
       ent.sfInvuln = Math.max(0, (ent.sfInvuln || 0) - dt);
       ent.invulnTimer = Math.max(ent.invulnTimer || 0, ent.sfInvuln);
 
-      if (ent.classId === 'parasite') {
-        const pid = normalizeParaId(ent.parasiteId);
-        if (pid === 'gillie') {
-          updateGillie(ent, dt, gameState, { addFloatingText });
-        } else if (pid === 'castellan') {
-          updateCastellan(ent, dt, gameState, { spawnParticle, addFloatingText, sfx });
-        } else {
-          updateParasite(ent, dt, gameState, { spawnParticle, addFloatingText, sfx });
-        }
-      }
+      const cls = getClassDef(ent.classId, ent.parasiteId);
+      cls.update?.(ent, dt, gameState, { spawnParticle, addFloatingText, sfx });
 
       if (ent.sfWeaponId === 'ego') {
         updateEgoSword(ent, dt, gameState, { spawnParticle, damageCratesAt, addFloatingText, sfx });
@@ -511,12 +436,8 @@ export function createStoneFlowerSpine({
 
   function drawOverlay(ctx) {
     for (const ent of gameState.entities) {
-      if (ent.classId === 'parasite') {
-        const pid = normalizeParaId(ent.parasiteId);
-        if (pid === 'gillie') drawGillieOverlay(ctx, ent);
-        else if (pid === 'castellan') drawCastellanOverlay(ctx, ent);
-        else drawParasiteOverlay(ctx, ent);
-      }
+      const cls = getClassDef(ent.classId, ent.parasiteId);
+      cls.drawOverlay?.(ctx, ent);
       if (ent.sfWeaponId === 'ego') drawEgoSword(ctx, ent);
 
       if (ent.sfCharging) {

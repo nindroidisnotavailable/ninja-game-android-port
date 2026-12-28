@@ -178,5 +178,24 @@ export function resetWeapons() {
   saveWeapons();
 }
 
+// Returns the string to display in the HUD ammo slot for the active weapon.
+// Pulls the if/else chain out of main.js's updateWeaponHUD.
+export function getAmmoDisplay(ninja, w) {
+  if (!w) return '∞';
+  if (w.magSize !== Infinity) {
+    return `${ninja.ammo[w.id] ?? w.magSize}/${w.magSize}`;
+  }
+  switch (w.id) {
+    case 'parasite_grapple': return 'GRAPPLE';
+    case 'parasite_release': return `${Math.round(ninja.absorbed || 0)}`;
+    case 'parasite_punch': return ninja.imbueMode ? 'IMBUE' : '∞';
+    case 'gillie_ultimate': return `${ninja.gillieUltShots || 0}`;
+    case 'checkmate': return `${Math.floor(ninja.gmMeter || 0)}%`;
+    case 'knight': return 'L-JUMP';
+  }
+  if (w.kind === 'joust') return 'CHARGE';
+  return '∞';
+}
+
 loadWeapons();
 syncLegacy();

@@ -6,7 +6,7 @@ import { SoundFX } from './audio.js';
 import { renderScene } from './renderer.js';
 import {
   WEAPONS, WEAPON_ORDER, PARASITE_ORDER, GILLIE_ORDER, CASTELLAN_ORDER,
-  LEGACY_WEAPONS, getWeaponByIndex, getWeaponById, weaponsForSlot,
+  LEGACY_WEAPONS, getAmmoDisplay,
 } from './weapons.js';
 import {
   createStoneFlowerSpine, loadStoneFlowerLoadout, saveStoneFlowerLoadout,
@@ -15,13 +15,15 @@ import { damageCrate, updateCrates, initCrates } from './destructible.js';
 import { updateProjectiles } from './projectile.js';
 import { applyArena, DEV_ARENA, exportArena } from './arena.js';
 import { OliveAssets } from './spriteAnimator.js';
+import { updatePawns, spawnPawn, damagePawn } from './castellan.js';
+import { getDifficultyConfig } from './difficulty.js';
 import {
-  initParasiteState, parasiteOnDamage, parasiteDamageShield,
-} from './parasite.js';
-import { initGillieState } from './gillie.js';
+  CLASSES, getClassDef, normalizeParasiteId, getWeaponOrderFor,
+} from './classes.js';
 import {
-  initCastellanState, updatePawns, spawnPawn, damagePawn,
-} from './castellan.js';
+  explodeFirework as explodeFireworkFn,
+  explodeGrenade as explodeGrenadeFn,
+} from './explosions.js';
 
 const styleEl = document.createElement('style');
 styleEl.textContent = `
@@ -404,8 +406,6 @@ function resizeCanvas() {
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
 
-const normalizeParasiteId = (pid) => (pid === 'grandmaster' ? 'castellan' : (pid || 'melee'));
-
 const gameState = {
   started: false,
   difficulty: 'medium',
@@ -443,7 +443,7 @@ const spine = createStoneFlowerSpine({
   setClass: (classId, parasiteId = 'melee') => applyClassToPlayer(classId, normalizeParasiteId(parasiteId)),
   setDifficulty: (diff) => {
     gameState.difficulty = diff;
-    const cfg = DIFFICULTY_CONFIG[diff] || DIFFICULTY_CONFIG.medium;
+    const cfg = getDifficultyConfig(diff);
     for (const ent of gameState.entities) {
       if (!ent.isPlayer) {
         ent.maxHp = cfg.hp;
@@ -452,6 +452,13 @@ const spine = createStoneFlowerSpine({
     }
   },
 });
+
+// Explosion context + bound closures (explosions.js expects (p, ctx))
+const explosionsCtx = {
+  gameState, spine, spawnParticle, sfx, addFloatingText, damagePawn,
+};
+const explodeFirework = (p) => explodeFireworkFn(p, explosionsCtx);
+const explodeGrenade = (g) => explodeGrenadeFn(g, explosionsCtx);
 
 function botsEnabled() {
   return !(DEV?.enabled && DEV?.bots === false);
@@ -484,31 +491,10 @@ function spawnRagdoll(ninja) {
   }
 }
 
-const DIFFICULTY_CONFIG = {
-  easy: { hp: 65, decisionMin: 0.55, decisionRand: 0.55, moveScale: 0.62, jumpChance: 0.15, jetChance: 0.05, wallKickChance: 0.2, fireChance: 0.42, burstMin: 0.18, burstRand: 0.2, leadFactor: 0.0, aimJitter: 0.28, allowSniper: false },
-  medium: { hp: 85, decisionMin: 0.35, decisionRand: 0.4, moveScale: 0.82, jumpChance: 0.42, jetChance: 0.28, wallKickChance: 0.6, fireChance: 0.6, burstMin: 0.25, burstRand: 0.3, leadFactor: 0.06, aimJitter: 0.12, allowSniper: true },
-  hard: { hp: 100, decisionMin: 0.25, decisionRand: 0.35, moveScale: 1.0, jumpChance: 0.7, jetChance: 0.65, wallKickChance: 1.0, fireChance: 0.75, burstMin: 0.35, burstRand: 0.45, leadFactor: 0.14, aimJitter: 0.0, allowSniper: true },
-};
-
-function getOrderFor(ninja) {
-  if (!ninja) return WEAPON_ORDER;
-  if (ninja.classId === 'parasite') {
-    const pid = normalizeParasiteId(ninja.parasiteId);
-    if (pid === 'gillie') return GILLIE_ORDER;
-    if (pid === 'castellan') return CASTELLAN_ORDER;
-    return PARASITE_ORDER;
-  }
-  return WEAPON_ORDER;
-}
-
-function initAmmoFor(ninja) {
+function initAmmoFor() {
   const ammo = {};
-  const ids = new Set([
-    ...WEAPON_ORDER, ...PARASITE_ORDER, ...GILLIE_ORDER, ...CASTELLAN_ORDER, 'unarmed',
-  ]);
-  for (const id of ids) {
-    const w = WEAPONS[id];
-    if (w) ammo[id] = w.magSize;
+  for (const w of Object.values(WEAPONS)) {
+    ammo[w.id] = w.magSize;
   }
   return ammo;
 }
@@ -521,6 +507,9 @@ class Ninja {
     this.isPlayer = isPlayer;
     this.classId = classId;
     this.parasiteId = normalizeParasiteId(parasiteId);
+
+    const cls = getClassDef(classId, this.parasiteId);
+    if (cls.isParasite) this.parasiteId = cls.parasiteId;
 
     this.baseW = 28;
     this.baseH = 56;
@@ -545,7 +534,7 @@ class Ninja {
     this.wallCoyoteTimer = 0;
     this.lastWallDir = 0;
 
-    this.maxHp = classId === 'parasite' ? 130 : 100;
+    this.maxHp = cls.maxHp;
     this.hp = this.maxHp;
     this.fuel = 100; this.maxFuel = 100;
     this.jetActive = false;
@@ -554,7 +543,7 @@ class Ninja {
     this.invulnTimer = 0;
 
     this.weaponIndex = 0;
-    this.ammo = initAmmoFor(this);
+    this.ammo = initAmmoFor();
     this.fireCooldown = 0;
     this.reloadTimer = 0;
     this.burstQueue = 0;
@@ -591,7 +580,7 @@ class Ninja {
     this.vx = 0; this.vy = 0;
     this.hp = this.maxHp;
     this.fuel = this.maxFuel;
-    this.ammo = initAmmoFor(this);
+    this.ammo = initAmmoFor();
     this.reloadTimer = 0;
     this.burstQueue = 0;
     this.grenades = 3;
@@ -606,7 +595,7 @@ class Ninja {
         this.color, 0.4, 4.5
       );
     }
-    if (this.classId === 'parasite' && normalizeParasiteId(this.parasiteId) === 'melee') {
+    if (getClassDef(this.classId, this.parasiteId).id === 'vice') {
       this.shield = this.maxShield || 80;
     }
   }
@@ -654,7 +643,7 @@ class Ninja {
   }
 
   selectWeapon(idx) {
-    const order = getOrderFor(this);
+    const order = getWeaponOrderFor(this);
     if (idx < 0 || idx >= order.length) return;
     if (this.sfCharging) this.cancelCharge();
     this.weaponIndex = idx;
@@ -712,8 +701,9 @@ class Ninja {
   throwGrenade() {
     if (!this.alive || this.grenades <= 0 || (this.stunTimer || 0) > 0) return;
     this.grenades--;
-    if (this.classId === 'parasite' && normalizeParasiteId(this.parasiteId) === 'castellan') {
-      spawnPawn(this, gameState, { spawnParticle });
+    const cls = getClassDef(this.classId, this.parasiteId);
+    if (cls.onGrenade) {
+      cls.onGrenade(this, gameState, { spawnParticle });
       if (this.isPlayer) updateWeaponHUD();
       return;
     }
@@ -822,13 +812,14 @@ class Ninja {
     if (this.isPlayer && DEV?.enabled && DEV?.invincible) return;
 
     const attacker = gameState.entities.find((e) => e.id === attackerId);
-    if (attacker && attacker.classId === 'parasite' && normalizeParasiteId(attacker.parasiteId) === 'gillie') {
-      attacker.gillieMeter = Math.min(100, (attacker.gillieMeter || 0) + amount * 0.12);
+    if (attacker) {
+      const attackerCls = getClassDef(attacker.classId, attacker.parasiteId);
+      attackerCls.onDamageDealt?.(attacker, amount, this);
     }
 
-    if (this.classId === 'parasite' && normalizeParasiteId(this.parasiteId) === 'melee') {
-      parasiteOnDamage(this, amount);
-      amount = parasiteDamageShield(this, amount);
+    const myCls = getClassDef(this.classId, this.parasiteId);
+    if (myCls.absorbDamage) {
+      amount = myCls.absorbDamage(this, amount);
     }
 
     this.hp -= amount;
@@ -865,14 +856,9 @@ class Ninja {
       updateScoreHUD();
     }
 
-    if (attacker && attacker.classId === 'parasite') {
-      const apid = normalizeParasiteId(attacker.parasiteId);
-      if (apid === 'gillie') {
-        attacker.gillieMeter = Math.min(100, (attacker.gillieMeter || 0) + 15);
-      } else if (apid === 'castellan') {
-        attacker.gmMeter = Math.min(100, (attacker.gmMeter || 0) + 34);
-        addFloatingText(attacker.x + attacker.w / 2, attacker.y - 20, 'CAPTURE!', '#eab308');
-      }
+    if (attacker) {
+      const attackerCls = getClassDef(attacker.classId, attacker.parasiteId);
+      attackerCls.onKill?.(attacker, this, { addFloatingText });
     }
 
     spawnRagdoll(this);
@@ -888,7 +874,7 @@ class Ninja {
 
   updateAI(dt) {
     const stunned = (this.stunTimer || 0) > 0;
-    const cfg = DIFFICULTY_CONFIG[gameState.difficulty] || DIFFICULTY_CONFIG.medium;
+    const cfg = getDifficultyConfig(gameState.difficulty);
     this.ai.decisionTimer -= dt;
     let nearest = null, bestDist = Infinity;
 
@@ -1174,93 +1160,6 @@ class Ninja {
   }
 }
 
-function explodeFirework(p) {
-  const radius = p.radius || 135;
-  sfx.playFirework?.();
-  gameState.camera.shake = Math.max(gameState.camera.shake, 10);
-
-  for (let i = 0; i < 42; i++) {
-    const ang = Math.random() * Math.PI * 2;
-    const spd = 100 + Math.random() * 520;
-    spawnParticle(
-      p.x, p.y,
-      Math.cos(ang) * spd, Math.sin(ang) * spd - 60,
-      ['#ff7a3d', '#facc15', '#f43f5e', '#c084fc'][i % 4],
-      0.45 + Math.random() * 0.3, 5 + Math.random() * 5
-    );
-  }
-
-  spine.damageCratesAt(p.x, p.y, radius, 70, p.ownerId, 620);
-
-  for (const pw of gameState.pawns || []) {
-    if (!pw.alive || pw.ownerId === p.ownerId) continue;
-    if (Math.hypot(pw.x + pw.w / 2 - p.x, pw.y + pw.h / 2 - p.y) <= radius) {
-      damagePawn(pw, 30);
-    }
-  }
-
-  for (const ent of gameState.entities) {
-    if (!ent.alive) continue;
-    const cx = ent.x + ent.w / 2;
-    const cy = ent.y + ent.h / 2;
-    const dist = Math.hypot(cx - p.x, cy - p.y);
-    if (dist < radius) {
-      const falloff = 1 - dist / radius;
-      const dmg = Math.round((p.damage || 46) * falloff);
-      const pushAng = Math.atan2(cy - p.y, cx - p.x);
-      ent.vx += Math.cos(pushAng) * 520 * falloff;
-      ent.vy += Math.sin(pushAng) * 520 * falloff - 160 * falloff;
-      if (dmg > 4) {
-        ent.takeDamage(dmg, p.ownerId);
-        addFloatingText(cx, ent.y - 10, `-${dmg}`, '#fb923c');
-      }
-    }
-  }
-}
-
-function explodeGrenade(g) {
-  sfx.playExplosion(0.35);
-  gameState.camera.shake = Math.max(gameState.camera.shake, 14);
-  for (let i = 0; i < 36; i++) {
-    const ang = Math.random() * Math.PI * 2;
-    const spd = 120 + Math.random() * 520;
-    spawnParticle(
-      g.x, g.y,
-      Math.cos(ang) * spd, Math.sin(ang) * spd - 80,
-      i % 2 === 0 ? '#f97316' : '#facc15',
-      0.45 + Math.random() * 0.25, 6 + Math.random() * 5
-    );
-  }
-
-  const blastRadius = 175;
-  spine.damageCratesAt(g.x, g.y, blastRadius, 90, g.ownerId, 720);
-
-  for (const pw of gameState.pawns || []) {
-    if (!pw.alive || pw.ownerId === g.ownerId) continue;
-    if (Math.hypot(pw.x + pw.w / 2 - g.x, pw.y + pw.h / 2 - g.y) <= blastRadius) {
-      damagePawn(pw, 40);
-    }
-  }
-
-  for (const ent of gameState.entities) {
-    if (!ent.alive) continue;
-    const cx = ent.x + ent.w / 2;
-    const cy = ent.y + ent.h / 2;
-    const dist = Math.hypot(cx - g.x, cy - g.y);
-    if (dist < blastRadius) {
-      const falloff = 1 - dist / blastRadius;
-      const dmg = Math.round(115 * falloff);
-      const pushAng = Math.atan2(cy - g.y, cx - g.x);
-      ent.vx += Math.cos(pushAng) * 650 * falloff;
-      ent.vy += Math.sin(pushAng) * 650 * falloff - 200 * falloff;
-      if (dmg > 4) {
-        ent.takeDamage(dmg, g.ownerId);
-        addFloatingText(cx, ent.y - 10, `-${dmg}`, '#fb923c');
-      }
-    }
-  }
-}
-
 function updateCombatAndWorld(dt) {
   updateCrates(PLATFORMS, dt);
 
@@ -1393,30 +1292,10 @@ function updateWeaponHUD() {
   setText('slotSub2', slotWeapons[2].kind);
 
   const activeW = player.getActiveSFWeapon();
-  if (activeW.magSize !== Infinity) {
-    setText('ammo-0', `${player.ammo[activeW.id] ?? activeW.magSize}/${activeW.magSize}`);
-  } else if (activeW.id === 'parasite_grapple') {
-    setText('ammo-0', 'GRAPPLE');
-  } else if (activeW.id === 'parasite_release') {
-    setText('ammo-0', `${Math.round(player.absorbed || 0)}`);
-  } else if (activeW.id === 'parasite_punch') {
-    setText('ammo-0', player.imbueMode ? 'IMBUE' : '∞');
-  } else if (activeW.id === 'gillie_ultimate') {
-    setText('ammo-0', `${player.gillieUltShots || 0}`);
-  } else if (activeW.id === 'checkmate') {
-    setText('ammo-0', `${Math.floor(player.gmMeter || 0)}%`);
-  } else if (activeW.id === 'knight') {
-    setText('ammo-0', 'L-JUMP');
-  } else {
-    setText('ammo-0', activeW.kind === 'joust' ? 'CHARGE' : '∞');
-  }
+  setText('ammo-0', getAmmoDisplay(player, activeW));
 
   const secW = WEAPONS[l.secondary];
-  if (secW && secW.magSize !== Infinity) {
-    setText('ammo-1', `${player.ammo[secW.id] ?? secW.magSize}/${secW.magSize}`);
-  } else {
-    setText('ammo-1', '∞');
-  }
+  setText('ammo-1', secW ? getAmmoDisplay(player, secW) : '∞');
 
   setText('hudGrenades', `${player.grenades}`);
 
@@ -1435,51 +1314,15 @@ function updateParasiteHUD() {
   el.classList.toggle('hidden', !isPara);
   if (!isPara) return;
 
-  const pid = normalizeParasiteId(p.parasiteId);
-  const isGillie = pid === 'gillie';
-  const isCastellan = pid === 'castellan';
+  const cls = getClassDef(p.classId, p.parasiteId);
   const viceHud = document.getElementById('viceHud');
   const gillieHud = document.getElementById('gillieHud');
   const gmHud = document.getElementById('castellanHud');
+  if (viceHud) viceHud.classList.toggle('hidden', cls.id !== 'vice');
+  if (gillieHud) gillieHud.classList.toggle('hidden', cls.id !== 'gillie');
+  if (gmHud) gmHud.classList.toggle('hidden', cls.id !== 'castellan');
 
-  if (viceHud) viceHud.classList.toggle('hidden', isGillie || isCastellan);
-  if (gillieHud) gillieHud.classList.toggle('hidden', !isGillie);
-  if (gmHud) gmHud.classList.toggle('hidden', !isCastellan);
-
-  if (isGillie) {
-    setText('hudMeterText', `${Math.floor(p.gillieMeter || 0)} / 100`);
-    setText('hudUltShots', String(p.gillieUltShots || 0));
-    const bar = document.getElementById('hudMeterBar');
-    if (bar) bar.style.width = `${Math.min(100, p.gillieMeter || 0)}%`;
-    return;
-  }
-
-  if (isCastellan) {
-    const meter = Math.min(100, p.gmMeter || 0);
-    setText('hudGmMeterText', `${Math.floor(meter)} / 100`);
-    const bar = document.getElementById('hudGmMeterBar');
-    if (bar) bar.style.width = `${meter}%`;
-    const pawnsEl = document.getElementById('hudGmPawns');
-    if (pawnsEl) {
-      const filled = Math.floor(meter / 12.5);
-      pawnsEl.textContent = '♟'.repeat(Math.min(8, filled)) + '♙'.repeat(Math.max(0, 8 - filled));
-    }
-    return;
-  }
-
-  const sh = Math.max(0, Math.round(p.shield || 0));
-  const msh = p.maxShield || 80;
-  const ab = Math.max(0, Math.round(p.absorbed || 0));
-  const mab = p.maxAbsorbed || 220;
-
-  setText('hudShieldText', `${sh} / ${msh}`);
-  setText('hudAbsorbText', `${ab} / ${mab}`);
-  setText('hudImbueState', p.imbueMode ? 'ON (F)' : 'OFF (F)');
-
-  const sbar = document.getElementById('hudShieldBar');
-  if (sbar) sbar.style.width = `${Math.min(100, (sh / msh) * 100)}%`;
-  const abar = document.getElementById('hudAbsorbBar');
-  if (abar) abar.style.width = `${Math.min(100, (ab / mab) * 100)}%`;
+  cls.updateHud?.(p);
 }
 
 function updateScoreHUD() {
@@ -1532,7 +1375,7 @@ function addKillFeed(killer, victim, killerIsPlayer, victimIsPlayer) {
 function renderWeaponStrip(player) {
   const el = document.getElementById('allWeaponStrip');
   if (!el || !player) return;
-  const order = getOrderFor(player);
+  const order = getWeaponOrderFor(player);
   el.innerHTML = order.map((id, i) => {
     const keyLabel = i < 9 ? String(i + 1) : i === 9 ? '0' : 'T';
     const w = WEAPONS[id];
@@ -1544,7 +1387,7 @@ function renderWeaponStrip(player) {
     btn.addEventListener('click', () => {
       const p = gameState.entities[0];
       if (!p) return;
-      const orderNow = getOrderFor(p);
+      const orderNow = getWeaponOrderFor(p);
       const idx = orderNow.indexOf(btn.dataset.qw);
       if (idx >= 0) p.selectWeapon(idx);
     });
@@ -1582,7 +1425,7 @@ function initMatch() {
     ];
     botProfiles.forEach((b, idx) => {
       const bot = new Ninja(`bot-${idx}`, b.name, b.color, false, 'human', 'melee');
-      const cfg = DIFFICULTY_CONFIG[gameState.difficulty] || DIFFICULTY_CONFIG.medium;
+      const cfg = getDifficultyConfig(gameState.difficulty);
       bot.maxHp = cfg.hp;
       bot.hp = cfg.hp;
       spine.attachNinja(bot);
@@ -1610,39 +1453,18 @@ function applyClassToPlayer(classId, parasiteId = 'melee') {
   p.classId = classId;
   p.parasiteId = pid;
 
-  if (classId === 'parasite') {
-    p.maxHp = 130;
-    p.hp = p.maxHp;
-    if (pid === 'gillie') {
-      p.sfLoadout = {
-        primary: 'gillie_sniper', secondary: 'gillie_melee',
-        special: 'gillie_ultimate', unarmed: 'unarmed',
-      };
-      p.sfWeaponId = 'gillie_sniper';
-      initGillieState(p);
-    } else if (pid === 'castellan') {
-      p.sfLoadout = {
-        primary: 'bishop', secondary: 'knight',
-        special: 'checkmate', unarmed: 'unarmed',
-      };
-      p.sfWeaponId = 'bishop';
-      initCastellanState(p);
-    } else {
-      p.sfLoadout = {
-        primary: 'parasite_punch', secondary: 'parasite_grapple',
-        special: 'parasite_release', unarmed: 'unarmed',
-      };
-      p.sfWeaponId = 'parasite_punch';
-      initParasiteState(p);
-    }
-    p.weaponIndex = 0;
-  } else {
-    p.maxHp = 100;
-    p.hp = Math.min(p.hp, p.maxHp);
-    p.sfLoadout = loadStoneFlowerLoadout();
-    p.sfWeaponId = p.sfLoadout.primary;
-    p.weaponIndex = 0;
-  }
+  const cls = getClassDef(classId, pid);
+  if (cls.isParasite) p.parasiteId = cls.parasiteId;
+
+  p.maxHp = cls.maxHp;
+  p.hp = cls.isParasite ? p.maxHp : Math.min(p.hp, p.maxHp);
+
+  const loadout = cls.loadout();
+  p.sfLoadout = loadout;
+  p.sfWeaponId = cls.primaryWeapon(loadout);
+  p.weaponIndex = 0;
+  cls.init?.(p);
+
   renderWeaponStrip(p);
   updateWeaponHUD();
   updateParasiteHUD();
@@ -1987,7 +1809,7 @@ document.getElementById('devQuickBtn')?.addEventListener('click', () => enterAre
       const p = gameState.entities[0];
       if (!p) return;
       if (p.classId === 'parasite' && idx === 3) return;
-      const order = getOrderFor(p);
+      const order = getWeaponOrderFor(p);
       if (idx < order.length) p.selectWeapon(idx);
     });
   }
@@ -2053,7 +1875,7 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code.startsWith('Digit')) {
     const num = parseInt(e.code.replace('Digit', ''), 10);
-    const order = getOrderFor(player);
+    const order = getWeaponOrderFor(player);
     if (num === 0) {
       if (player.classId !== 'parasite' && order[9]) player.selectWeapon(9);
     } else if (num >= 1 && num <= 9) {
@@ -2069,7 +1891,7 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyF') {
     if (player.classId === 'parasite') {
-      if (normalizeParasiteId(player.parasiteId) === 'melee') {
+      if (getClassDef(player.classId, player.parasiteId).id === 'vice') {
         player.imbueMode = !player.imbueMode;
         addFloatingText(player.x + player.w / 2, player.y - 18, player.imbueMode ? 'IMBUE ON' : 'IMBUE OFF', '#f0abfc');
       }
@@ -2081,16 +1903,14 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyQ') {
     if (player.classId === 'parasite') {
-      const order = getOrderFor(player);
-      const pid = normalizeParasiteId(player.parasiteId);
-      const ultId =
-        pid === 'gillie' ? 'gillie_ultimate' :
-        pid === 'castellan' ? 'checkmate' :
-        'parasite_release';
-      const ultIdx = order.indexOf(ultId);
-      if (ultIdx >= 0) {
-        player.selectWeapon(ultIdx);
-        player.tryFire();
+      const specialId = player.sfLoadout?.special;
+      if (specialId) {
+        const order = getWeaponOrderFor(player);
+        const idx = order.indexOf(specialId);
+        if (idx >= 0) {
+          player.selectWeapon(idx);
+          player.tryFire();
+        }
       }
     }
   }
@@ -2129,7 +1949,7 @@ window.addEventListener('wheel', (e) => {
   if (!gameState.started) return;
   const player = gameState.entities[0];
   if (!player) return;
-  const order = getOrderFor(player);
+  const order = getWeaponOrderFor(player);
   const dir = e.deltaY > 0 ? 1 : -1;
   const currentIdx = Math.max(0, order.indexOf(player.sfWeaponId || order[0]));
   const next = (currentIdx + dir + order.length) % order.length;

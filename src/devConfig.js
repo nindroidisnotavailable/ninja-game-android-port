@@ -5,7 +5,7 @@ export const DEV = {
   bots: false,
   showHitboxes: false,
   invincible: false,
-  useSprites: false, // default procedural stick ninja until Olive sheets are finalized
+  useSprites: true,
   characterMode: 'hybrid',
   timeScale: 1,
 };

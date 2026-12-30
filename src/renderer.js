@@ -2,7 +2,7 @@ import { ARENA, PLATFORMS, PICKUPS, SKYLINE_LAYERS } from './world.js';
 import { DEV } from './devConfig.js';
 import { LEGACY_WEAPONS, getWeaponByIndex, getWeaponById } from './weapons.js';
 import { drawCrate } from './destructible.js';
-import { spriteAnimator } from './spriteAnimator.js';
+import { drawCharacterRig } from './characterRig.js';
 
 function resolveWeapon(weapons, ninja) {
   if (ninja?.sfWeaponId && getWeaponById(ninja.sfWeaponId)) {
@@ -12,6 +12,108 @@ function resolveWeapon(weapons, ninja) {
   if (Array.isArray(weapons) && weapons[idx]) return weapons[idx];
   if (Array.isArray(LEGACY_WEAPONS) && LEGACY_WEAPONS[idx]) return LEGACY_WEAPONS[idx];
   return getWeaponByIndex(idx) || { id: 0 };
+}
+
+function drawWeaponShape(ctx, weapon) {
+  const wid = weapon?.id ?? 0;
+
+  if (wid === 'gillie_sniper' || wid === 'gillie_ultimate') {
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 2;
+    ctx.fillRect(4, -5, 34, 10);
+    ctx.strokeRect(4, -5, 34, 10);
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(40, 0, 5, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (wid === 'gillie_melee') {
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(6, -3, 30, 6);
+    ctx.strokeRect(6, -3, 30, 6);
+  } else if (wid === 'firework' || wid === 99) {
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#ff7a3d';
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(4, -5, 28, 10);
+    ctx.strokeRect(4, -5, 28, 10);
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(34, 0, 4, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (wid === 'bell') {
+    ctx.fillStyle = '#f2d36b';
+    ctx.strokeStyle = '#78350f';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(18, 0, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 'spear') {
+    ctx.strokeStyle = '#c084fc';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(-6, 0);
+    ctx.lineTo(54, 0);
+    ctx.stroke();
+    ctx.fillStyle = '#e9d5ff';
+    ctx.beginPath();
+    ctx.moveTo(64, 0);
+    ctx.lineTo(48, -6);
+    ctx.lineTo(52, 0);
+    ctx.lineTo(48, 6);
+    ctx.closePath();
+    ctx.fill();
+  } else if (wid === 'shotgun') {
+    ctx.fillStyle = '#7c2d12';
+    ctx.fillRect(0, -2, 10, 10);
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#f97316';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(8, -5, 30, 9);
+    ctx.strokeRect(8, -5, 30, 9);
+  } else if (wid === 'revolver') {
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#facc15';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(6, -4, 20, 8);
+    ctx.strokeRect(6, -4, 20, 8);
+    ctx.beginPath();
+    ctx.arc(14, 0, 4, 0, Math.PI * 2);
+    ctx.fillStyle = '#78350f';
+    ctx.fill();
+  } else if (wid === 'shield') {
+    ctx.fillStyle = '#1e3a8a';
+    ctx.strokeStyle = '#93c5fd';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(10, -14, 10, 28, 4);
+    ctx.fill();
+    ctx.stroke();
+  } else if (wid === 0 || wid === 'shuriken') {
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.moveTo(22, 0);
+    ctx.lineTo(14, -5);
+    ctx.lineTo(16, 0);
+    ctx.lineTo(14, 5);
+    ctx.closePath();
+    ctx.fill();
+  } else if (wid === 1 || wid === 'rifle') {
+    ctx.fillStyle = '#334155';
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.2;
+    ctx.fillRect(6, -4, 22, 8);
+    ctx.strokeRect(6, -4, 22, 8);
+  } else {
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#f43f5e';
+    ctx.lineWidth = 1.4;
+    ctx.fillRect(4, -3.5, 32, 7);
+    ctx.strokeRect(4, -3.5, 32, 7);
+  }
 }
 
 export function drawNinja(ctx, ninja, weapons, timeSec = 0, gameState = null) {
@@ -25,7 +127,13 @@ export function drawNinja(ctx, ninja, weapons, timeSec = 0, gameState = null) {
   const mode = gameState?.characterMode || DEV?.characterMode || 'hybrid';
   const usedSprite =
     DEV?.useSprites === true && mode !== 'procedural'
-      ? spriteAnimator.draw(ctx, ninja, timeSec, mode)
+      ? drawCharacterRig(ctx, ninja, timeSec, {
+          drawWeapon: (c, n) => {
+            const recoil = Number.isFinite(n.recoilOffset) ? n.recoilOffset : 0;
+            c.translate(-recoil, 0);
+            drawWeaponShape(c, resolveWeapon(weapons, n));
+          },
+        })
       : false;
 
   if (!usedSprite) {

@@ -511,10 +511,10 @@ class Ninja {
     const cls = getClassDef(classId, this.parasiteId);
     if (cls.isParasite) this.parasiteId = cls.parasiteId;
 
-    this.baseW = 28;
-    this.baseH = 56;
-    this.w = 28;
-    this.h = 56;
+    this.baseW = 52;
+    this.baseH = 115;
+    this.w = 52;
+    this.h = 115;
     this.prone = false;
     this.flipLatch = false;
     this.stunTimer = 0;
@@ -615,8 +615,11 @@ class Ninja {
     const centerX = this.x + this.w / 2;
 
     if (want) {
+      const proneW = Math.round(this.baseW * 1.15);
+      const proneH = Math.round(this.baseH * 0.55);
       this.prone = true;
-      this.w = 44; this.h = 24;
+      this.w = proneW;
+      this.h = proneH;
       this.x = centerX - this.w / 2;
       this.y = feetY - this.h;
       if (this.vy > 180) this.vy = 180;
@@ -918,7 +921,7 @@ class Ninja {
       const tx = nearest.x + nearest.w / 2 + nearest.vx * cfg.leadFactor;
       const ty = nearest.y + nearest.h * 0.45 + nearest.vy * cfg.leadFactor;
       const cx = this.x + this.w / 2;
-      const cy = this.y + 24;
+      const cy = this.y + this.h * 0.3;
       const jitter = (Math.random() - 0.5) * cfg.aimJitter;
       this.aimAngle = Math.atan2(ty - cy, tx - cx) + jitter;
     }

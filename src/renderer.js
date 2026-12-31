@@ -1,4 +1,4 @@
-import { ARENA, PLATFORMS, PICKUPS, SKYLINE_LAYERS } from './world.js';
+import { ARENA, PLATFORMS, PICKUPS, ROCK_POLYS, STARS, FOG_LAYERS } from './world.js';
 import { DEV } from './devConfig.js';
 import { LEGACY_WEAPONS, getWeaponByIndex, getWeaponById } from './weapons.js';
 import { drawCrate } from './destructible.js';
@@ -415,39 +415,111 @@ function drawBotPlate(ctx, ninja) {
     ctx.restore();
   }
 }
+let terrainCache = { gen: -1, canvas: null, rimPath: null };
+
+function buildTerrainCache() {
+  if (terrainCache.gen === ARENA.generation && terrainCache.canvas) return;
+  const scale = 0.5; // half-res cache → ~18 MB; lower to 0.4 if memory-constrained
+  const cw = Math.max(1, Math.ceil(ARENA.width * scale));
+  const ch = Math.max(1, Math.ceil(ARENA.height * scale));
+  const c = document.createElement('canvas');
+  c.width = cw; c.height = ch;
+  const g = c.getContext('2d');
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+
+  // faint world grid (static, baked)
+  g.strokeStyle = 'rgba(150, 170, 210, 0.05)';
+  g.lineWidth = 2;
+  for (let gx = 0; gx <= ARENA.width; gx += 100) {
+    g.beginPath(); g.moveTo(gx, 0); g.lineTo(gx, ARENA.height); g.stroke();
+  }
+  for (let gy = 0; gy <= ARENA.height; gy += 100) {
+    g.beginPath(); g.moveTo(0, gy); g.lineTo(ARENA.width, gy); g.stroke();
+  }
+
+  // fog blobs (static, baked once)
+  for (const layer of FOG_LAYERS) {
+    for (const b of layer) {
+      const rg = g.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
+      rg.addColorStop(0, `rgba(90, 120, 170, ${b.a})`);
+      rg.addColorStop(1, 'rgba(90, 120, 170, 0)');
+      g.fillStyle = rg;
+      g.fillRect(b.x - b.r, b.y - b.r, b.r * 2, b.r * 2);
+    }
+  }
+
+  // rock fill (even-odd): giant rect + every air/island loop
+  g.beginPath();
+  g.rect(-400, -400, ARENA.width + 800, ARENA.height + 800);
+  for (const loop of ROCK_POLYS) {
+    if (!loop || loop.length < 3) continue;
+    g.moveTo(loop[0][0], loop[0][1]);
+    for (let i = 1; i < loop.length; i++) g.lineTo(loop[i][0], loop[i][1]);
+    g.closePath();
+  }
+  const grad = g.createLinearGradient(0, 0, 0, ARENA.height);
+  grad.addColorStop(0, '#1a2436');
+  grad.addColorStop(0.5, '#131b29');
+  grad.addColorStop(1, '#0e1520');
+  g.fillStyle = grad;
+  g.fill('evenodd');
+
+  // crisp rim path for per-frame stroke
+  const rim = new Path2D();
+  for (const loop of ROCK_POLYS) {
+    if (!loop || loop.length < 3) continue;
+    rim.moveTo(loop[0][0], loop[0][1]);
+    for (let i = 1; i < loop.length; i++) rim.lineTo(loop[i][0], loop[i][1]);
+    rim.closePath();
+  }
+
+  terrainCache = { gen: ARENA.generation, canvas: c, rimPath: rim };
+}
+
+function drawTerrain(ctx) {
+  buildTerrainCache();
+  if (terrainCache.canvas) {
+    ctx.drawImage(terrainCache.canvas, 0, 0, ARENA.width, ARENA.height);
+    if (terrainCache.rimPath) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(130, 160, 215, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.stroke(terrainCache.rimPath);
+    }
+  }
+}
+ 
 
 export function renderScene(ctx, width, height, gameState, weapons, spine = null) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.globalAlpha = 1;
 
+  const timeNow = performance.now() / 1000;
+
   const grad = ctx.createLinearGradient(0, 0, 0, height);
-  grad.addColorStop(0, '#0b0714');
-  grad.addColorStop(0.52, '#151126');
-  grad.addColorStop(1, '#241b35');
+  grad.addColorStop(0, '#06090f');
+  grad.addColorStop(0.55, '#0b111c');
+  grad.addColorStop(1, '#070c14');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
   const camX = Number.isFinite(gameState.camera.x) ? gameState.camera.x : 1400;
   const camY = Number.isFinite(gameState.camera.y) ? gameState.camera.y : 1100;
 
-  SKYLINE_LAYERS.forEach((layer, layerIdx) => {
-    const parallax = layerIdx === 0 ? 0.18 : 0.35;
-    ctx.fillStyle = layerIdx === 0 ? 'rgba(24, 18, 42, 0.72)' : 'rgba(12, 10, 24, 0.9)';
-    for (const b of layer) {
-      const bx = b.x - (camX - width / 2) * parallax;
-      const by = height - b.h - (camY - height / 2) * (parallax * 0.35) + 40;
-      ctx.fillRect(bx, by, b.w, b.h);
-      if (layerIdx === 0) {
-        ctx.fillStyle = 'rgba(216, 180, 254, 0.07)';
-        for (let wy = by + 20; wy < by + b.h - 30; wy += 28) {
-          for (let wx = bx + 14; wx < bx + b.w - 18; wx += 22) {
-            if (((wx + wy) | 0) % 5 === 0) ctx.fillRect(wx, wy, 8, 12);
-          }
-        }
-        ctx.fillStyle = 'rgba(24, 18, 42, 0.72)';
-      }
-    }
-  });
+  // Stars — subtle parallax, gentle twinkle (replaces the old city skyline).
+  ctx.save();
+  for (const s of STARS) {
+    const px = s.x - camX * 0.12;
+    const py = s.y - camY * 0.12;
+    const sx = ((px % width) + width) % width;
+    const sy = ((py % height) + height) % height;
+    const tw = 0.5 + 0.5 * Math.sin(timeNow * s.tw + s.x * 0.013);
+    ctx.globalAlpha = 0.2 + tw * 0.45;
+    ctx.fillStyle = '#9db3d6';
+    ctx.fillRect(sx, sy, s.s, s.s);
+  }
+  ctx.restore();
 
   ctx.save();
   try {
@@ -459,34 +531,59 @@ export function renderScene(ctx, width, height, gameState, weapons, spine = null
     ctx.scale(zoom, zoom);
     ctx.translate(-camX + shakeX, -camY + shakeY);
 
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.045)';
-    ctx.lineWidth = 1;
-    for (let gx = 0; gx <= ARENA.width; gx += 100) {
-      ctx.beginPath();
-      ctx.moveTo(gx, 0);
-      ctx.lineTo(gx, ARENA.height);
-      ctx.stroke();
-    }
-    for (let gy = 0; gy <= ARENA.height; gy += 100) {
-      ctx.beginPath();
-      ctx.moveTo(0, gy);
-      ctx.lineTo(ARENA.width, gy);
-      ctx.stroke();
-    }
-
+    // Platforms — what you see is what you collide with.
     for (const p of PLATFORMS) {
       if (p.alive === false) continue;
-      if (p.type === 'crate') {
-        drawCrate(ctx, p);
-      } else {
-        ctx.fillStyle = '#1b1728';
-        ctx.fillRect(p.x, p.y, p.w, p.h);
-        ctx.strokeStyle = '#3b3352';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(p.x, p.y, p.w, p.h);
+      if (p.type === 'crate') { drawCrate(ctx, p); continue; }
+      if (p.type === 'rampStep') continue; // collision proxy only
 
-        ctx.fillStyle = '#d8b4fe';
-        ctx.fillRect(p.x, p.y, p.w, 3);
+      if (p.type === 'ramp') {
+        // smooth ramp triangle down to the floor line (y = 2760 in current map, just use lower end)
+        const floorY = Math.max(p.y0, p.y1) + 200;
+        ctx.beginPath();
+        ctx.moveTo(p.x0, p.y0);
+        ctx.lineTo(p.x1, p.y1);
+        ctx.lineTo(p.x1, floorY);
+        ctx.lineTo(p.x0, floorY);
+        ctx.closePath();
+        ctx.fillStyle = '#131b29';
+        ctx.fill();
+        ctx.strokeStyle = '#7ea2d8';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(p.x0, p.y0);
+        ctx.lineTo(p.x1, p.y1);
+        ctx.stroke();
+        continue;
+      }
+
+      // solid rect
+      ctx.fillStyle = '#131b29';
+      ctx.beginPath();
+      ctx.roundRect(p.x, p.y, p.w, p.h, Math.min(10, p.h / 2));
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(130, 160, 215, 0.55)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(160, 190, 240, 0.85)';
+      ctx.fillRect(p.x + 3, p.y, p.w - 6, 3);
+    }
+    } else {
+      // DEV_ARENA / no generated map → rect rendering fallback
+      for (const p of PLATFORMS) {
+        if (p.alive === false) continue;
+        if (p.type === 'crate') {
+          drawCrate(ctx, p);
+        } else {
+          ctx.fillStyle = '#1b1728';
+          ctx.fillRect(p.x, p.y, p.w, p.h);
+          ctx.strokeStyle = '#3b3352';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(p.x, p.y, p.w, p.h);
+
+          ctx.fillStyle = '#d8b4fe';
+          ctx.fillRect(p.x, p.y, p.w, 3);
+        }
       }
     }
 

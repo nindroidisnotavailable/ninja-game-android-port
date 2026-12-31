@@ -1,5 +1,6 @@
 import {
   ARENA, PLATFORMS, PICKUPS, SPAWN_POINTS, aabbOverlap,
+  applyGeneratedArena, clearRockPolys, rampSurfaceY,
 } from './world.js';
 import { DEV } from './devConfig.js';
 import { SoundFX } from './audio.js';
@@ -24,6 +25,7 @@ import {
   explodeFirework as explodeFireworkFn,
   explodeGrenade as explodeGrenadeFn,
 } from './explosions.js';
+
 
 const styleEl = document.createElement('style');
 styleEl.textContent = `
@@ -417,7 +419,7 @@ const gameState = {
   kills: 0,
   deaths: 0,
   streak: 0,
-  camera: { x: 1400, y: 1100, shake: 0, zoom: 1 },
+  camera: { x: 1400, y: 1100, shake: 0, zoom: 0.78 },
   mouse: {
     x: width / 2, y: height / 2, worldX: 1400, worldY: 1100,
     leftDown: false, rightDown: false,
@@ -574,9 +576,26 @@ class Ninja {
     this.sfCharging = false;
     this.sfChargeTime = 0;
 
-    const pt = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)] || { x: 400, y: 1450 };
-    this.x = pt.x + (Math.random() * 40 - 20);
-    this.y = pt.y - this.h;
+    let placed = false;
+    for (let attempt = 0; attempt < 24 && SPAWN_POINTS.length; attempt++) {
+      const pt = SPAWN_POINTS[Math.floor(Math.random() * SPAWN_POINTS.length)];
+      const jx = pt.x + (Math.random() * 40 - 20) - this.w / 2;
+      const jy = pt.y - this.h;
+      let blocked = false;
+      for (const p of PLATFORMS) {
+        if (p.alive === false) continue;
+        if (aabbOverlap(jx - 2, jy - 2, this.w + 4, this.h + 4, p.x, p.y, p.w, p.h)) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) { this.x = jx; this.y = jy; placed = true; break; }
+    }
+    if (!placed) {
+      // deterministic fallback: centre, just above the floor mound
+      this.x = ARENA.width / 2 - this.w / 2;
+      this.y = ARENA.height * 0.8 - this.h;
+    }
     this.vx = 0; this.vy = 0;
     this.hp = this.maxHp;
     this.fuel = this.maxFuel;
@@ -1109,25 +1128,96 @@ class Ninja {
       this.jetActive = false;
     }
 
-    this.x += this.vx * dt;
-    this.onWall = 0;
-    for (const p of PLATFORMS) {
-      if (p.alive === false) continue;
-      if (aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) {
-        if (this.vx > 0) { this.x = p.x - this.w; this.onWall = 1; }
-        else if (this.vx < 0) { this.x = p.x + p.w; this.onWall = -1; }
+    // ─── Collision: pure AABB for rects + heightfield for ramps ───
+    const STEP_H = 26;      // small steps you can walk up (stairs, ledges)
+    const SUB_LEN = 8;      // max px per collision substep (prevents tunnelling)
+    const isRampLike = (p) => p.type === 'ramp' || p.type === 'rampStep';
+
+    const maxMove = Math.max(Math.abs(this.vx * dt), Math.abs(this.vy * dt));
+    const nSub = Math.max(1, Math.ceil(maxMove / SUB_LEN));
+
+    for (let s = 0; s < nSub; s++) {
+      const stepDt = dt / nSub;
+      const dx = this.vx * stepDt;
+      const dy = this.vy * stepDt;
+
+      // ── X move + wall collision (rects only) ──
+      this.x += dx;
+      this.onWall = 0;
+      for (const p of PLATFORMS) {
+        if (p.alive === false || isRampLike(p)) continue;
+        if (!aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) continue;
+
+        const feetY = this.y + this.h;
+        const stepUp = feetY - p.y;
+        if (stepUp > 0 && stepUp <= STEP_H && p.type !== 'crate' && (this.grounded || this.coyoteTimer > 0)) {
+          // walkable step: lift if there's headroom
+          const ny = p.y - this.h;
+          let blocked = false;
+          for (const q of PLATFORMS) {
+            if (q === p || q.alive === false || isRampLike(q)) continue;
+            if (aabbOverlap(this.x, ny, this.w, this.h, q.x, q.y, q.w, q.h)) { blocked = true; break; }
+          }
+          if (!blocked) { this.y = ny; this.vy = 0; this.grounded = true; continue; }
+        }
+
+        if (dx > 0) { this.x = p.x - this.w; this.onWall = 1; }
+        else if (dx < 0) { this.x = p.x + p.w; this.onWall = -1; }
         this.vx = 0;
       }
-    }
 
-    this.y += this.vy * dt;
-    this.grounded = false;
-    for (const p of PLATFORMS) {
-      if (p.alive === false) continue;
-      if (aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) {
-        if (this.vy > 0) { this.y = p.y - this.h; this.grounded = true; }
-        else if (this.vy < 0) { this.y = p.y + p.h; }
-        this.vy = 0;
+      // ── X vs ramps: smooth walk up/down; block if slope is too tall to step ──
+      for (const p of PLATFORMS) {
+        if (p.type !== 'ramp') continue;
+        const lead = dx > 0 ? this.x + this.w : this.x;
+        const sy = rampSurfaceY(p, lead);
+        if (sy === null) continue;
+        const feetY = this.y + this.h;
+        if (feetY > sy) {
+          const rise = feetY - sy;
+          if (rise <= STEP_H && (this.grounded || this.coyoteTimer > 0)) {
+            this.y -= rise;
+            this.vy = 0;
+            this.grounded = true;
+          } else {
+            this.x -= dx;
+            if (dx > 0) this.onWall = 1; else if (dx < 0) this.onWall = -1;
+            this.vx = 0;
+            break;
+          }
+        }
+      }
+
+      // ── Y move + ceiling / crate / platform-top collision (rects only) ──
+      this.y += dy;
+      this.grounded = false;
+      for (const p of PLATFORMS) {
+        if (p.alive === false || isRampLike(p)) continue;
+        if (!aabbOverlap(this.x, this.y, this.w, this.h, p.x, p.y, p.w, p.h)) continue;
+        if (this.vy > 0) { this.y = p.y - this.h; this.vy = 0; this.grounded = true; }
+        else if (this.vy < 0) { this.y = p.y + p.h; this.vy = 0; }
+      }
+
+      // ── Y vs ramps: snap feet to ramp surface when falling / standing ──
+      if (this.vy >= 0) {
+        let bestY = null;
+        const xs = [this.x + 2, this.x + this.w / 2, this.x + this.w - 2];
+        for (const p of PLATFORMS) {
+          if (p.type !== 'ramp') continue;
+          for (const sx of xs) {
+            const sy = rampSurfaceY(p, sx);
+            if (sy === null) continue;
+            const feetY = this.y + this.h;
+            if (sy < feetY - STEP_H) continue;   // surface too high → wall handled above
+            if (sy > feetY + 36) continue;       // surface too far below → keep falling
+            if (bestY === null || sy < bestY) bestY = sy;
+          }
+        }
+        if (bestY !== null) {
+          this.y = bestY - this.h;
+          this.vy = 0;
+          this.grounded = true;
+        }
       }
     }
 
@@ -1438,7 +1528,7 @@ function initMatch() {
 
   gameState.camera.x = player.x + player.w / 2;
   gameState.camera.y = player.y + player.h / 2;
-  gameState.camera.zoom = 1;
+  gameState.camera.zoom = 0.78;
   updateScoreHUD();
   renderWeaponStrip(player);
   updateWeaponHUD();
@@ -1725,6 +1815,7 @@ function renderDrawer() {
         </div>
         <div class="flex flex-wrap gap-2">
           <button id="drawerResetArena" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Reset Dev Arena</button>
+          <button id="drawerGenMap" class="px-3 py-2 rounded-lg bg-purple-600/30 border border-purple-400 text-xs font-bold cursor-pointer">Generate New Noise Map (N)</button>
           <button id="drawerExportArena" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Copy Arena JSON</button>
           <button id="drawerSpawnCrate" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Spawn Crate Near Player</button>
           <button id="drawerToggleBots" class="px-3 py-2 rounded-lg bg-slate-800 border border-slate-700 text-xs font-bold cursor-pointer">Toggle Bots (now ${DEV.bots ? 'ON' : 'OFF'})</button>
@@ -1735,6 +1826,13 @@ function renderDrawer() {
     document.getElementById('drawerResetArena')?.addEventListener('click', () => {
       applyArena(PLATFORMS, SPAWN_POINTS, DEV_ARENA);
       initCrates(PLATFORMS);
+      clearRockPolys();
+    });
+    document.getElementById('drawerGenMap')?.addEventListener('click', () => {
+      const seed = Math.floor(Math.random() * 99999) + 1;
+      applyGeneratedArena(seed);
+      initMatch();
+      addFloatingText(p?.x || ARENA.width / 2, (p?.y || ARENA.height / 2) - 30, `MAP SEED ${seed}`, '#c084fc');
     });
     document.getElementById('drawerExportArena')?.addEventListener('click', () => {
       navigator.clipboard?.writeText(exportArena(PLATFORMS, SPAWN_POINTS));
@@ -1917,6 +2015,14 @@ window.addEventListener('keydown', (e) => {
       }
     }
   }
+  if (e.code === 'KeyN') {
+    e.preventDefault();
+    const seed = Math.floor(Math.random() * 99999) + 1;
+    applyGeneratedArena(seed);
+    initMatch();
+    addFloatingText(player.x + player.w / 2, player.y - 30, `MAP SEED ${seed}`, '#c084fc');
+    return;
+  }
 
   if (e.code === 'KeyR') player.startReload();
   if (e.code === 'KeyG' || e.code === 'KeyE') player.throwGrenade();
@@ -2047,6 +2153,12 @@ window.SF = {
     const p = gameState.entities[0];
     if (p) spawnPawn(p, gameState, { spawnParticle });
   },
+ 
+  regenerateMap: (seed = Math.floor(Math.random() * 99999) + 1) => {
+    const map = applyGeneratedArena(seed);
+    initMatch();
+    return map;
+  },
 };
 
 if (DEV?.enabled && DEV?.autoStart) enterArenaUI(true);
@@ -2079,31 +2191,32 @@ function gameLoop(now) {
     let camTargetY = gameState.started && player && Number.isFinite(player.y)
       ? player.y + player.h / 2 : 1100;
 
-    let targetZoom = 1;
-
-    if (
-      player &&
-      player.classId === 'parasite' &&
-      normalizeParasiteId(player.parasiteId) === 'gillie' &&
-      (gameState.keys['KeyB'] || false) &&
-      player.gillieActiveBullet &&
-      gameState.projectiles.includes(player.gillieActiveBullet)
-    ) {
-      camTargetX = player.gillieActiveBullet.x;
-      camTargetY = player.gillieActiveBullet.y;
-      targetZoom = 1.0;
-    } else if (
-      player &&
-      player.classId === 'parasite' &&
-      normalizeParasiteId(player.parasiteId) === 'gillie' &&
-      (player.gillieVisionHold || 0) > 0.5
-    ) {
-      targetZoom = 0.82;
-    }
+      const BASE_ZOOM = 0.78;
+      let targetZoom = BASE_ZOOM;
+  
+      if (
+        player &&
+        player.classId === 'parasite' &&
+        normalizeParasiteId(player.parasiteId) === 'gillie' &&
+        (gameState.keys['KeyB'] || false) &&
+        player.gillieActiveBullet &&
+        gameState.projectiles.includes(player.gillieActiveBullet)
+      ) {
+        camTargetX = player.gillieActiveBullet.x;
+        camTargetY = player.gillieActiveBullet.y;
+        targetZoom = BASE_ZOOM * 1.05;
+      } else if (
+        player &&
+        player.classId === 'parasite' &&
+        normalizeParasiteId(player.parasiteId) === 'gillie' &&
+        (player.gillieVisionHold || 0) > 0.5
+      ) {
+        targetZoom = BASE_ZOOM * 0.82;
+      }
 
     if (!Number.isFinite(gameState.camera.x)) gameState.camera.x = camTargetX;
     if (!Number.isFinite(gameState.camera.y)) gameState.camera.y = camTargetY;
-    if (!Number.isFinite(gameState.camera.zoom)) gameState.camera.zoom = 1;
+    if (!Number.isFinite(gameState.camera.zoom)) gameState.camera.zoom = 0.78;
 
     gameState.camera.x += (camTargetX - gameState.camera.x) * Math.min(1, 8 * dt);
     gameState.camera.y += (camTargetY - gameState.camera.y) * Math.min(1, 8 * dt);
